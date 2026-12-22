@@ -1,0 +1,63 @@
+"""Rules of the repository that a review could miss."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pymssql
+import pytest
+from conftest import Company, Database
+
+DATABASE_FILES = Path(__file__).parents[1] / "db"
+COMPANY = "Lab Retail$"
+
+
+def test_only_the_company_layer_names_the_company() -> None:
+    naming = {file.name for file in DATABASE_FILES.rglob("*.sql") if COMPANY in file.read_text(encoding="utf-8")}
+    assert naming == {
+        "V001__navision_tables.sql",
+        "V002__navision_keys_and_sift.sql",
+        "V003__company_layer.sql",
+    }
+
+
+def test_reports_and_replenishment_never_write_to_navision() -> None:
+    writes = re.compile(r"\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+(nav\.|dbo\.)", re.IGNORECASE)
+    for file in (DATABASE_FILES / "programmable").glob("R__*.sql"):
+        if "_sim_" not in file.name:
+            assert not writes.search(file.read_text(encoding="utf-8")), file.name
+
+
+def test_navision_tables_have_no_nulls(db: Database) -> None:
+    assert (
+        db.rows(
+            "SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS"
+            " WHERE TABLE_NAME LIKE 'Lab Retail$%%' AND TABLE_NAME NOT LIKE '%%$VSIFT$%%'"
+            " AND DATA_TYPE <> 'timestamp' AND IS_NULLABLE = 'YES'"
+        )
+        == []
+    )
+
+
+@pytest.fixture
+def report_reader(db: Database) -> str:
+    db.run("IF USER_ID('test_reader') IS NULL CREATE USER test_reader WITHOUT LOGIN")
+    db.run("ALTER ROLE ReportReader ADD MEMBER test_reader")
+    return "test_reader"
+
+
+def test_a_report_reader_runs_reports_and_nothing_else(company: Company, db: Database, report_reader: str) -> None:
+    db.run(f"EXECUTE AS USER = '{report_reader}'")
+    try:
+        db.rows("EXEC rpt.StockOnDate @OnDate = '20260601'")
+        for forbidden in (
+            "SELECT TOP (1) 1 FROM dbo.[Lab Retail$Item]",
+            "SELECT TOP (1) 1 FROM nav.[Item]",
+            "SELECT TOP (1) 1 FROM repl.Proposal",
+            "EXEC repl.CreateProposal @AsOfDate = '20260601'",
+        ):
+            with pytest.raises(pymssql.Error, match="permission was denied"):
+                db.rows(forbidden)
+    finally:
+        db.run("REVERT")

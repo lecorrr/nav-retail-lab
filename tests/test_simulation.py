@@ -1,0 +1,171 @@
+"""The simulated company: is it sound, is it repeatable, and do the reports agree with its ledgers?"""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Iterator
+from decimal import ROUND_HALF_UP, Decimal
+
+import pymssql
+import pytest
+from conftest import SALE, Database
+
+LAST_SUNDAY = dt.date(2026, 12, 20)
+VAT = Decimal("1.2")
+
+
+@pytest.fixture(scope="module")
+def tiny(server: None) -> Iterator[Database]:
+    """Three stores, 60 items, twelve weeks. The tests that share it only read, and come before the
+    ones with the db fixture, which empties the database."""
+    database = Database()
+    database.clear()
+    database.run("EXEC sim.LoadCompany @ScaleName = 'tiny'")
+    yield database
+    database.close()
+
+
+def ledger(db: Database) -> list[tuple[object, ...]]:
+    return [
+        tuple(row.values())
+        for row in db.rows(
+            "SELECT e.[Entry No_], e.[Posting Date], e.[Document No_], e.[Location Code], e.[Item No_], e.[Quantity],"
+            " e.[Remaining Quantity], v.[Cost Amount (Actual)], v.[Sales Amount (Actual)]"
+            " FROM nav.[Item Ledger Entry] AS e"
+            " INNER JOIN nav.[Value Entry] AS v ON v.[Item Ledger Entry No_] = e.[Entry No_] ORDER BY e.[Entry No_]"
+        )
+    ]
+
+
+def test_the_ledgers_pass_every_check(tiny: Database) -> None:
+    assert tiny.value("SELECT COUNT(*) FROM nav.[Item Ledger Entry]") > 1000
+    assert tiny.rows("EXEC ops.CheckLedgers") == []
+
+
+def test_the_company_is_marked_complete(tiny: Database) -> None:
+    [row] = tiny.rows("SELECT * FROM sim.LoadedCompany")
+    assert (row["ScaleName"], row["LastDate"]) == ("tiny", LAST_SUNDAY)
+    assert row["FinishedAt"] is not None
+
+
+def test_trade_fills_every_week_up_to_the_last_day(tiny: Database) -> None:
+    [row] = tiny.rows(
+        "SELECT MIN([Posting Date]) AS first, MAX([Posting Date]) AS last,"
+        " COUNT(DISTINCT DATEDIFF(DAY, '20260928', [Posting Date]) / 7) AS weeks"
+        " FROM nav.[Item Ledger Entry] WHERE [Entry Type] = %s",
+        SALE,
+    )
+    assert (row["first"].date(), row["last"].date(), row["weeks"]) == (dt.date(2026, 9, 28), LAST_SUNDAY, 12)
+
+
+def test_open_transfer_lines_are_what_is_on_the_road(tiny: Database) -> None:
+    on_the_road = tiny.value("SELECT SUM([Quantity]) FROM nav.[Item Ledger Entry] WHERE [Location Code] = N'TRANSIT'")
+    assert on_the_road > 0
+    assert on_the_road == tiny.value("SELECT SUM([Qty_ in Transit (Base)]) FROM nav.[Transfer Line]")
+
+
+def test_open_entries_are_the_newest_receipts(tiny: Database) -> None:
+    # First in, first out: no receipt may be used up while an older one of the same goods is still open.
+    assert (
+        tiny.value(
+            "SELECT COUNT(*) FROM nav.[Item Ledger Entry] AS older"
+            " INNER JOIN nav.[Item Ledger Entry] AS newer"
+            " ON newer.[Location Code] = older.[Location Code] AND newer.[Item No_] = older.[Item No_]"
+            " AND newer.[Entry No_] > older.[Entry No_] AND newer.[Posting Date] >= older.[Posting Date]"
+            " WHERE older.[Positive] = 1 AND newer.[Positive] = 1"
+            " AND older.[Remaining Quantity] > 0 AND newer.[Remaining Quantity] < newer.[Quantity]"
+        )
+        == 0
+    )
+
+
+def test_sales_are_posted_at_the_price_less_the_discount(tiny: Database) -> None:
+    def kopecks(amount: Decimal) -> Decimal:
+        return amount.quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+    rates = set()
+    for sale in tiny.rows(
+        "SELECT -v.[Valued Quantity] AS units, i.[Unit Price] AS price, v.[Sales Amount (Actual)] AS amount,"
+        " -v.[Discount Amount] AS discount"
+        " FROM nav.[Value Entry] AS v INNER JOIN nav.[Item] AS i ON i.[No_] = v.[Item No_]"
+        " WHERE v.[Item Ledger Entry Type] = %s",
+        SALE,
+    ):
+        full = sale["units"] * sale["price"]
+        rate = round(sale["discount"] * VAT / full, 2)
+        assert (sale["amount"], sale["discount"]) == (kopecks(full * (1 - rate) / VAT), kopecks(full * rate / VAT))
+        rates.add(rate)
+    assert rates == {Decimal(percent) / 100 for percent in (0, 10, 15, 20, 25, 30)}
+
+
+@pytest.mark.parametrize("day", [dt.date(2026, 10, 9), dt.date(2026, 11, 30), LAST_SUNDAY])
+def test_stock_on_a_date_agrees_with_the_ledgers(tiny: Database, day: dt.date) -> None:
+    quantity: dict[tuple[str, str], Decimal] = {}
+    cost: dict[tuple[str, str], Decimal] = {}
+    for _, posted, _, location, item, moved, _, value, _ in ledger(tiny):
+        assert isinstance(posted, dt.datetime)
+        if posted.date() <= day:
+            key = (str(location), str(item))
+            quantity[key] = quantity.get(key, Decimal(0)) + Decimal(str(moved))
+            cost[key] = cost.get(key, Decimal(0)) + Decimal(str(value))
+    reported = tiny.rows("EXEC rpt.StockOnDate @OnDate = %s", day.isoformat())
+    assert {(row["LocationCode"], row["ItemNo"]): row["Quantity"] for row in reported} == {
+        key: left for key, left in quantity.items() if left
+    }
+    assert sum(row["CostAmount"] for row in reported) == sum(cost.values())
+
+
+def test_the_same_seed_gives_the_same_company(db: Database) -> None:
+    ledgers = []
+    for seed in (7, 7, 8):
+        db.clear()
+        db.run("EXEC sim.LoadCompany @ScaleName = 'tiny', @Seed = %s", seed)
+        ledgers.append(ledger(db))
+    assert ledgers[0] == ledgers[1]
+    assert ledgers[0] != ledgers[2]
+
+
+@pytest.mark.parametrize(
+    ("price", "sales", "discount"),
+    [(1209, "856.38", "151.13"), (1239, "877.63", "154.88"), (19299, "13670.13", "2412.38")],
+)
+def test_half_a_kopeck_goes_up(db: Database, price: int, sales: str, discount: str) -> None:
+    # At 15% off these prices end in exactly half a kopeck, and arithmetic in float loses it. The discount
+    # comes in as a float, the way the simulation draws it.
+    [row] = db.rows("SELECT * FROM sim.SaleAmounts(1, %s, CAST(0.15 AS float))", price)
+    assert (row["SalesAmount"], row["DiscountAmount"]) == (Decimal(sales), Decimal(discount))
+
+
+@pytest.mark.parametrize("mean", [0.05, 0.5, 1.0, 1.9, 2.1, 8.0])
+def test_units_average_to_their_mean(db: Database, mean: float) -> None:
+    [row] = db.rows(
+        "SELECT AVG(CAST(a.Units AS float)) AS average, VAR(CAST(a.Units AS float)) AS variance FROM util.Number AS n"
+        " CROSS APPLY sim.Uniform(1, 'test', CAST(n.N AS nvarchar(10))) AS u"
+        " CROSS APPLY sim.Units(%s, u.U) AS a",
+        mean,
+    )
+    # A Poisson distribution's variance is its mean.
+    assert row["average"] == pytest.approx(mean, rel=0.1)
+    assert row["variance"] == pytest.approx(mean, rel=0.15)
+
+
+def test_a_loaded_database_is_not_loaded_again(company: object, db: Database) -> None:
+    db.run(
+        "INSERT INTO sim.LoadedCompany (ScaleName, Seed, FirstMonday, LastDate)"
+        " VALUES ('tiny', 1, '20260928', '20261220')"
+    )
+    with pytest.raises(pymssql.Error, match="already holds a company"):
+        db.run("EXEC sim.LoadCompany @ScaleName = 'tiny'")
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ("@ScaleName = 'huge'", "Unknown scale"),
+        ("@ScaleName = 'tiny', @LastSunday = '20261221'", "has to be a Sunday"),
+    ],
+)
+def test_a_load_that_makes_no_sense_is_refused(db: Database, arguments: str, message: str) -> None:
+    with pytest.raises(pymssql.Error, match=message):
+        db.run(f"EXEC sim.LoadCompany {arguments}")
+    assert db.value("SELECT COUNT(*) FROM sim.LoadedCompany") == 0

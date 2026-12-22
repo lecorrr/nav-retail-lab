@@ -1,0 +1,57 @@
+name: nav-retail-lab
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  sql:
+    # Pinned on purpose. Microsoft withdrew the CU28 image from its registry in December 2026, and the
+    # SQL Server 2025 images can crash while starting (microsoft/mssql-docker issues 974 and 977).
+    image: mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04
+    # The image's start script keeps SIGTERM to itself, so stopping the container would kill the server
+    # and leave it to crash recovery (issue 968). Started directly, it shuts down cleanly.
+    entrypoint: ["/opt/mssql/bin/sqlservr"]
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?run "make env" first}
+      # Where sqlcmd looks for its password, so that it never appears on a command line.
+      SQLCMDPASSWORD: ${MSSQL_SA_PASSWORD}
+      MSSQL_MEMORY_LIMIT_MB: ${SQL_MEMORY_MB:-4096}
+      MSSQL_AGENT_ENABLED: "true"
+    ports:
+      - 127.0.0.1:${SQL_PORT:-14330}:1433
+    volumes:
+      - sql-data:/var/opt/mssql
+      - ./db/setup:/lab/setup:ro
+    stop_grace_period: 1m
+    healthcheck:
+      test: ["CMD", "/opt/mssql-tools18/bin/sqlcmd", "-C", "-S", "localhost", "-U", "sa", "-l", "5", "-b", "-Q", "SELECT 1"]
+      interval: 5s
+      timeout: 10s
+      retries: 24
+      start_period: 20s
+    logging: *logging
+
+  migrate:
+    image: flyway/flyway:13.14.0
+    profiles: [tools]
+    command: migrate
+    depends_on:
+      sql:
+        condition: service_healthy
+    environment:
+      FLYWAY_URL: jdbc:sqlserver://sql:1433;databaseName=${LAB_DB:-nav_lab};encrypt=true;trustServerCertificate=true
+      FLYWAY_USER: sa
+      FLYWAY_PASSWORD: ${MSSQL_SA_PASSWORD}
+      FLYWAY_LOCATIONS: filesystem:/db/migrations,filesystem:/db/programmable
+      FLYWAY_PLACEHOLDER_REPLACEMENT: "false"
+    volumes:
+      - ./db:/db:ro
+    logging: *logging
+
+volumes:
+  sql-data:

@@ -1,0 +1,68 @@
+# Navision in SQL Server
+
+What the T-SQL in this repository has to know about the way Navision (later Dynamics NAV, today
+Business Central) keeps its data.
+
+Field names, types, lengths and keys are those of Microsoft's base application, version 15, the first
+written in AL. NAV 2018 has the same tables, some of them with shorter text fields. Table names are in
+the form used up to NAV 2018, without the application's id at the end. The current version of the base
+application is public in [microsoft/BCApps](https://github.com/microsoft/BCApps).
+
+## Tables and fields
+
+- Every company has its own set of tables: `[<company>$<table>]`, for example
+  `[Lab Retail$Item Ledger Entry]`.
+- Dots, slashes, percent signs and other characters SQL Server would mind become underscores.
+  "No." is `[No_]`, "Country/Region Code" is `[Country_Region Code]`.
+- The first column is always `[timestamp]`, a `rowversion`. Navision compares it to see whether
+  someone else changed the record.
+- There are no NULLs. Text is `''`, numbers are `0`, and an empty date is `1753-01-01`, the earliest a
+  `datetime` can hold. `WHERE [Last Invoice Date] IS NULL` finds nothing.
+
+| Navision type | SQL Server type | Mind |
+|---|---|---|
+| Code, Text | `nvarchar(n)` | Code is always upper case, and the database is case-sensitive |
+| Decimal | `decimal(38, 20)` | see below |
+| Option | `int` | the meaning is only in Navision: entry type 0 is a purchase, 1 a sale, 4 a transfer |
+| Boolean | `tinyint` | |
+| Date | `datetime` at midnight | a closing date is the same day at 23:59:59 |
+
+**Dates.** Because of closing dates, `[Posting Date] <= '2025-12-31'` misses the entries that close
+the year. Use the start of the next day: `[Posting Date] < '2026-01-01'`.
+
+**Decimals.** Multiplying two `decimal(38, 20)` columns gives `decimal(38, 6)`: SQL Server gives up
+decimals to keep room for whole digits. Cast to what the value means (`decimal(19, 2)` for money,
+`decimal(19, 5)` for quantities) before multiplying or dividing.
+
+## Keys
+
+Keys are numbered from 0, the primary key: the constraint is `[<company>$<table>$0]`, the other indexes
+are `[$1]`, `[$2]` and so on. Each secondary index ends with the primary key's fields, which makes it
+unique. Navision creates and drops them from its table definitions, so an index of your own needs a name
+that cannot be mistaken for one of these.
+
+## SIFT
+
+A key can carry running totals (SumIndexFields). Navision keeps them as an indexed view,
+`[<company>$<table>$VSIFT$<key number>]`, with the sums in `[SUM$<field>]` and the row count in `[$Cnt]`.
+
+- SQL Server updates the view with every entry, so totals are always right and every one of them makes
+  posting slower.
+- Only Enterprise and Developer editions use an indexed view on their own. On Standard a query has to
+  name the view and add `WITH (NOEXPAND)`.
+- A key that ends in the posting date has a total for every day, so its view can be nearly as long as the
+  ledger itself. Sums over the whole chain gain little from it.
+
+## The two ledgers used here
+
+`Item Ledger Entry` has the quantities: one entry for each movement of an item at a location. A receipt
+stays open, with a remaining quantity, until sales and shipments have used it up.
+
+`Value Entry` has the money. An item ledger entry can have several: the invoice may come after the goods,
+and costs are corrected later. Stock value is therefore always a sum over value entries.
+
+A transfer writes four item ledger entries: out of the warehouse and into the in-transit location when it
+ships, out of transit and into the store when it arrives.
+
+Neither has foreign keys. An item can be gone while its entries remain, so reports join it with an outer
+join.

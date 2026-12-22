@@ -1,0 +1,255 @@
+"""A connection to the test database, and a small Navision company to fill by hand.
+
+`make test` creates the database. Without a server the tests are skipped on a laptop and fail in the
+pipeline, where skipping would hide that nothing was tested.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+from collections.abc import Callable, Iterator, Mapping
+from decimal import Decimal
+from typing import Any
+
+import pymssql
+import pytest
+
+AS_OF = dt.date(2026, 6, 30)
+BLANK_DATE = dt.datetime(1753, 1, 1)
+SALE, TRANSFER = 1, 4
+
+type Row = dict[str, Any]
+type Value = str | int | float | Decimal | dt.date | None
+type Propose = Callable[..., dict[str, Row]]
+
+# Child tables first, so foreign keys never stand in the way.
+TABLES = (
+    "repl.ProposalLine",
+    "repl.Proposal",
+    "sim.JournalLine",
+    "sim.StoreItem",
+    "sim.WarehouseItem",
+    "sim.LoadedCompany",
+    "nav.[Value Entry]",
+    "nav.[Item Ledger Entry]",
+    "nav.[Transfer Line]",
+    "nav.[Transfer Header]",
+    "nav.[Stockkeeping Unit]",
+    "nav.[Item]",
+    "nav.[Item Category]",
+    "nav.[Vendor]",
+    "nav.[Location]",
+)
+
+
+class Database:
+    """Runs statements and hands rows back as dictionaries."""
+
+    def __init__(self) -> None:
+        self.connection = pymssql.connect(
+            server=os.environ.get("NAVLAB_HOST", "127.0.0.1"),
+            port=os.environ.get("NAVLAB_PORT", "14330"),
+            user=os.environ.get("NAVLAB_USER", "sa"),
+            password=os.environ["MSSQL_SA_PASSWORD"],
+            database=os.environ.get("NAVLAB_TEST_DB", "nav_lab_test"),
+            autocommit=True,
+            login_timeout=10,
+            timeout=600,
+        )
+
+    def rows(self, sql: str, *parameters: Value) -> list[Row]:
+        with self.connection.cursor(as_dict=True) as cursor:
+            cursor.execute(sql, parameters)
+            return list(cursor.fetchall()) if cursor.description else []
+
+    def run(self, sql: str, *parameters: Value) -> None:
+        with self.connection.cursor() as cursor:
+            cursor.execute(sql, parameters)
+            while cursor.nextset():  # an error raised after a result set shows up only here
+                pass
+
+    def value(self, sql: str, *parameters: Value) -> Any:
+        """The single value a query returns. It may have no name, as in SELECT COUNT(*), which a cursor
+        that returns dictionaries refuses."""
+        with self.connection.cursor() as cursor:
+            cursor.execute(sql, parameters)
+            [[value]] = cursor.fetchall()
+        return value
+
+    def clear(self) -> None:
+        for table in TABLES:
+            self.run(f"DELETE FROM {table}")
+
+    def close(self) -> None:
+        self.connection.close()
+
+
+class Company:
+    """Writes Navision records. A test gives the fields it cares about; the rest are blank, the way
+    Navision stores them: empty text, zero, the first of January 1753."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+        self.entry_no = 0
+        self.fields: dict[str, dict[str, Value]] = {}
+
+    def insert(self, table: str, values: Mapping[str, Value]) -> None:
+        if table not in self.fields:
+            blank: dict[str, Value] = {"nvarchar": "", "datetime": BLANK_DATE}
+            self.fields[table] = {
+                row["name"]: blank.get(row["type"], 0)
+                for row in self.db.rows(
+                    "SELECT COLUMN_NAME AS name, DATA_TYPE AS type FROM INFORMATION_SCHEMA.COLUMNS"
+                    " WHERE TABLE_NAME = %s AND DATA_TYPE <> 'timestamp'",
+                    f"Lab Retail${table}",
+                )
+            }
+        unknown = values.keys() - self.fields[table].keys()
+        assert not unknown, f"{table} has no field {sorted(unknown)}"
+        row = self.fields[table] | dict(values)
+        names = ", ".join(f"[{name}]" for name in row)
+        self.db.run(f"INSERT INTO nav.[{table}] ({names}) VALUES ({', '.join(['%s'] * len(row))})", *row.values())
+
+    def location(self, code: str) -> None:
+        self.insert("Location", {"Code": code, "Name": f"Location {code}"})
+
+    def item(self, no: str, *, category: str = "TOYS", blocked: bool = False) -> None:
+        self.insert(
+            "Item",
+            {"No_": no, "Description": f"Item {no}", "Item Category Code": category, "Blocked": int(blocked)},
+        )
+
+    def sku(  # noqa: PLR0913 - the fields of a stockkeeping unit
+        self,
+        location: str,
+        *,
+        item: str = "1001",
+        pack: int = 1,
+        safety: int = 0,
+        system: int = 2,
+        source: str = "CENTRAL",
+    ) -> None:
+        self.insert(
+            "Stockkeeping Unit",
+            {
+                "Location Code": location,
+                "Item No_": item,
+                "Order Multiple": pack,
+                "Safety Stock Quantity": safety,
+                "Replenishment System": system,
+                "Transfer-from Code": source,
+            },
+        )
+
+    def post(  # noqa: PLR0913 - the fields of an entry
+        self,
+        location: str,
+        quantity: int,
+        on: dt.date,
+        *,
+        item: str = "1001",
+        entry_type: int | None = None,
+        cost: int | None = None,
+        sales: int = 0,
+    ) -> int:
+        """One item ledger entry with its value entry. Goods going out are a sale unless told otherwise."""
+        self.entry_no += 1
+        if entry_type is None:
+            entry_type = SALE if quantity < 0 else 0
+        moment = on if isinstance(on, dt.datetime) else dt.datetime.combine(on, dt.time())
+        shared: dict[str, Value] = {
+            "Entry No_": self.entry_no,
+            "Item No_": item,
+            "Location Code": location,
+            "Posting Date": moment,
+            "Document No_": f"DOC{self.entry_no}",
+            "Invoiced Quantity": quantity,
+        }
+        self.insert(
+            "Item Ledger Entry",
+            shared | {"Entry Type": entry_type, "Quantity": quantity, "Positive": int(quantity > 0)},
+        )
+        self.insert(
+            "Value Entry",
+            shared
+            | {
+                "Item Ledger Entry Type": entry_type,
+                "Item Ledger Entry No_": self.entry_no,
+                "Item Ledger Entry Quantity": quantity,
+                "Cost Amount (Actual)": quantity * 10 if cost is None else cost,
+                "Sales Amount (Actual)": sales,
+            },
+        )
+        return self.entry_no
+
+    def transfer_line(self, to: str, *, in_transit: int = 0, outstanding: int = 0, item: str = "1001") -> None:
+        self.entry_no += 1
+        self.insert(
+            "Transfer Line",
+            {
+                "Document No_": f"TO{self.entry_no}",
+                "Line No_": 10000,
+                "Item No_": item,
+                "Outstanding Qty_ (Base)": outstanding,
+                "Qty_ in Transit (Base)": in_transit,
+                "Transfer-from Code": "CENTRAL",
+                "Transfer-to Code": to,
+            },
+        )
+
+    def store(self, code: str, *, sold: int, left: int, pack: int = 1) -> None:
+        """A store that had the item on the shelf for all 56 days of history, sold this many in them
+        and has this many left."""
+        self.sku(code, pack=pack)
+        self.post(code, sold + left, AS_OF - dt.timedelta(days=90))
+        if sold:
+            self.post(code, -sold, AS_OF)
+
+
+@pytest.fixture(scope="session")
+def server() -> None:
+    if "MSSQL_SA_PASSWORD" in os.environ:
+        return
+    reason = "MSSQL_SA_PASSWORD is not set. Run the tests with: make test"
+    if os.environ.get("CI"):
+        pytest.fail(reason)
+    pytest.skip(reason)
+
+
+@pytest.fixture
+def db(server: None) -> Iterator[Database]:
+    database = Database()
+    database.clear()
+    yield database
+    database.close()
+
+
+@pytest.fixture
+def second_connection(server: None) -> Iterator[Database]:
+    database = Database()
+    yield database
+    database.close()
+
+
+@pytest.fixture
+def company(db: Database) -> Company:
+    """One item and a warehouse. The warehouse is empty and there are no stores yet."""
+    built = Company(db)
+    built.location("CENTRAL")
+    built.item("1001")
+    return built
+
+
+@pytest.fixture
+def propose(db: Database) -> Propose:
+    """Calculates a proposal and returns its lines by store."""
+
+    def run(as_of: dt.date = AS_OF, **days: int) -> dict[str, Row]:
+        options = "".join(f", @{name} = {value:d}" for name, value in days.items())
+        [summary] = db.rows(f"EXEC repl.CreateProposal @AsOfDate = %s{options}", as_of.isoformat())
+        lines = db.rows("SELECT * FROM repl.ProposalLine WHERE ProposalId = %s", summary["ProposalId"])
+        assert summary["Lines"] == len(lines)
+        return {line["LocationCode"]: line for line in lines}
+
+    return run

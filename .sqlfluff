@@ -1,0 +1,14 @@
+[sqlfluff]
+dialect = tsql
+templater = raw
+max_line_length = 120
+# The rules that find mistakes. Spacing is left to the author: column lists here are aligned by hand.
+rules = aliasing.table, aliasing.unique.table, aliasing.unused, ambiguous.distinct, ambiguous.join, ambiguous.order_by, ambiguous.union, capitalisation.keywords, convention.is_null, convention.not_equal, convention.terminator, layout.end_of_file, layout.long_lines, references.from, structure.distinct, structure.else_null, structure.nested_case, structure.unused_cte, structure.unused_join
+
+[sqlfluff:rules:capitalisation.keywords]
+capitalisation_policy = upper
+# As in nvarchar(max).
+ignore_words = max
+
+[sqlfluff:rules:convention.terminator]
+require_final_semicolon = false

@@ -1,0 +1,47 @@
+[project]
+name = "nav-retail-lab"
+version = "0.1.0"
+description = "A children's goods chain on a Navision-style SQL Server database: T-SQL procedures, reports and the tests behind them"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.120",
+    "mypy>=1.14",
+    "pymssql>=2.3.8",
+    "pytest>=9.0",
+    "ruff>=0.9",
+    "sqlfluff>=4.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W", "I", "B", "UP", "SIM", "RUF", "C90", "PL", "PT", "RET", "BLE", "S", "DTZ", "PTH", "T20", "PERF",
+]
+# Tests assert, compare with numbers, and build SQL from names written in the tests themselves. Navision's
+# dates have no time zone.
+ignore = ["DTZ001", "PLR2004", "RUF001", "RUF002", "RUF003", "S101", "S608"]
+
+[tool.mypy]
+strict = true
+files = ["tests"]
+mypy_path = "tests"
+
+[[tool.mypy.overrides]]
+module = "pymssql"
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+testpaths = ["tests"]
+filterwarnings = ["error"]

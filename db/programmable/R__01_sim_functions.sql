@@ -1,0 +1,64 @@
+-- A number between 0 and 1, never 0 or 1 itself, that depends only on the arguments. NEWID() and RAND()
+-- would give another company on every load.
+CREATE OR ALTER FUNCTION sim.Uniform
+(
+    @Seed     int,
+    @Purpose  varchar(20),
+    @Key      nvarchar(60)
+)
+RETURNS TABLE
+AS
+RETURN
+(
+    SELECT (CAST(CAST(SUBSTRING(h.Digest, 1, 4) AS bigint) AS float) + 0.5) / 4294967296.0 AS U
+    FROM (SELECT HASHBYTES('SHA2_256', CONCAT(@Seed, N'|', @Purpose, N'|', @Key)) AS Digest) AS h
+);
+GO
+
+-- Units asked for when @Mean are asked for on average: the Poisson distribution, inverted at @U.
+-- Above a mean of 2 a rounded logistic curve with the same mean and spread is close enough.
+CREATE OR ALTER FUNCTION sim.Units
+(
+    @Mean  float,
+    @U     float
+)
+RETURNS TABLE
+AS
+RETURN
+(
+    SELECT
+        CASE
+            WHEN @Mean <= 0 THEN 0
+            WHEN @Mean > 2 THEN
+                CASE WHEN c.Rounded < 0 THEN 0 ELSE CAST(c.Rounded AS int) END
+            WHEN @U < p.P0 THEN 0
+            WHEN @U < p.P0 * (1 + @Mean) THEN 1
+            WHEN @U < p.P0 * (1 + @Mean * (1 + @Mean / 2)) THEN 2
+            WHEN @U < p.P0 * (1 + @Mean * (1 + @Mean / 2 * (1 + @Mean / 3))) THEN 3
+            WHEN @U < p.P0 * (1 + @Mean * (1 + @Mean / 2 * (1 + @Mean / 3 * (1 + @Mean / 4)))) THEN 4
+            WHEN @U < p.P0 * (1 + @Mean * (1 + @Mean / 2 * (1 + @Mean / 3 * (1 + @Mean / 4 * (1 + @Mean / 5))))) THEN 5
+            ELSE 6
+        END AS Units
+    FROM (SELECT EXP(-@Mean) AS P0) AS p
+    CROSS JOIN
+        (SELECT FLOOR(@Mean + 0.5513 * SQRT(ABS(@Mean)) * LOG(@U / (1 - @U)) + 0.5) AS Rounded) AS c
+);
+GO
+
+-- What a sale brings in and what the discount cost, to the kopeck and without the VAT that the price
+-- includes. The parameters are decimals for a reason: in float, half a kopeck goes up or down by chance.
+CREATE OR ALTER FUNCTION sim.SaleAmounts
+(
+    @Units      int,
+    @UnitPrice  decimal(9, 2),
+    @Discount   decimal(3, 2)
+)
+RETURNS TABLE
+AS
+RETURN
+(
+    SELECT
+        CAST(@Units * @UnitPrice * (1 - @Discount) / 1.2 AS decimal(19, 2)) AS SalesAmount,
+        CAST(@Units * @UnitPrice * @Discount / 1.2 AS decimal(19, 2)) AS DiscountAmount
+);
+GO
