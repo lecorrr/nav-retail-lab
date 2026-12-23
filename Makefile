@@ -31,7 +31,7 @@ help:
 	@echo "turnover  stock turnover: make turnover FROM=2026-01-01 TO=2026-06-30"
 	@echo "proposal  what the stores need as of a day: make proposal DATE=2026-12-20"
 	@echo "sql       open sqlcmd in the database"
-	@echo "check     everything CI runs: lint and test"
+	@echo "check     lint and test"
 	@echo "lint      format, lint and type checks"
 	@echo "test      the tests, in a database of their own"
 	@echo "reset     delete the database and create it empty"

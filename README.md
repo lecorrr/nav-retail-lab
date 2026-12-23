@@ -55,15 +55,17 @@ make turnover
 make proposal
 ```
 
-`make` alone lists every command. To connect with another client: user `sa`, the password is in `.env`,
-and the server's certificate is self-signed. SQL Server runs as the free Developer edition, which is not
-for production, and starting the container accepts Microsoft's licence terms for it.
+`make` alone lists every command. SQL Server does not start with the computer: after a reboot, `make up`
+brings it back with its data. To connect with another client: user `sa`, the password is in `.env`, and
+the server's certificate is self-signed. SQL Server runs as the free Developer edition, which is not for
+production, and starting the container accepts Microsoft's licence terms for it.
 
 ## Checks
 
-`make check` runs what CI runs: sqlfluff, ruff and strict mypy, then the tests against a real SQL Server.
-Every rule of the replenishment has a test of its own, and a property test looks for a chain that would
-make the warehouse give away more than it has. The reports are compared with ledgers worked out by hand.
+`make check` runs sqlfluff, ruff and strict mypy, then the tests against a real SQL Server. CI does the
+same, then loads the `small` company and checks its ledgers. Every rule of the replenishment has a test of
+its own, and a property test looks for a chain that would make the warehouse give away more than it has.
+The reports are compared with ledgers worked out by hand.
 
 ## Layout
 

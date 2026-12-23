@@ -19,9 +19,7 @@ BEGIN
     -- Stock may never go below zero at the end of any day.
     WITH DayMovement AS
     (
-        -- ISNULL never replaces anything here. It tells SQL Server that the sum cannot be NULL, which
-        -- spares the running total below a warning about NULLs that do not exist.
-        SELECT [Location Code], [Item No_], [Variant Code], [Posting Date], ISNULL(SUM([Quantity]), 0) AS Quantity
+        SELECT [Location Code], [Item No_], [Variant Code], [Posting Date], SUM([Quantity]) AS Quantity
         FROM nav.[Item Ledger Entry]
         GROUP BY [Location Code], [Item No_], [Variant Code], [Posting Date]
     ),
@@ -43,7 +41,8 @@ BEGIN
     FROM Balance
     WHERE Quantity < 0
     GROUP BY [Location Code], [Item No_]
-    OPTION (MAXDOP 4);
+    -- One core, unlike the checks below: run in parallel, this statement warns about NULLs that are not there.
+    OPTION (MAXDOP 1);
 
     -- What the open entries say is left has to be what is in stock.
     INSERT INTO #Finding (Problem, LocationCode, ItemNo, Reference, Expected, Actual)
