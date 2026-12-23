@@ -1,7 +1,9 @@
 # Architecture
 
-One SQL Server database. Everything of Navision's sits in `dbo`, everything of the lab's in schemas
-of its own, and a thin layer between the two is the only place that knows the company's name.
+Two SQL Server databases: `nav_lab` holds the company, and `nav_admin` looks after it.
+
+In `nav_lab` everything of Navision's sits in `dbo`, everything of the lab's in schemas of its own, and a thin
+layer between the two is the only place that knows the company's name.
 
 ```mermaid
 flowchart LR
@@ -10,6 +12,9 @@ flowchart LR
     nav --> rpt["rpt<br>reports"]
     nav --> repl["repl<br>replenishment"]
     nav --> ops["ops<br>ledger checks"]
+    agent["SQL Server Agent"] --> admin["nav_admin<br>backups, restores, maintenance"]
+    agent --> ops
+    admin --> files[("/backup")]
 ```
 
 | Schema | What it holds | May read | May write |
@@ -18,9 +23,18 @@ flowchart LR
 | `nav` | A synonym per Navision table, a view over the SIFT totals | `dbo` | nothing |
 | `rpt` | Reports, one procedure each | `nav` | nothing |
 | `repl` | Replenishment proposals and the procedure that makes them | `nav`, `util` | `repl` |
-| `ops` | Checks on the ledgers | `nav` | nothing |
+| `ops` | Checks on the ledgers, and the marks that a restore drill leaves | `nav` | nothing |
 | `sim` | Stands in for Navision's posting code and fills the company with trade | `nav`, `util` | `nav`, `sim` |
 | `util` | A table of numbers | | |
+
+| Login | May | Used by |
+|---|---|---|
+| `nav_reports` | run the reports | `make stock`, `make turnover` |
+| `nav_planner` | calculate and read proposals | `make proposal` |
+| `nav_operator` | check the ledgers, start the jobs and see how they ended, read the deadlock report | `make verify`, `make backup`, `make jobs` and so on |
+| `sa` | everything | setting up, loading, restoring |
+
+None of the first three can read a table or make a backup of their own.
 
 `tests/test_conventions.py` fails when a file outside the company layer names the company, or when
 anything but `sim` writes to a Navision table.
@@ -38,8 +52,8 @@ own tables, and creating the transfer orders is left to code inside Navision.
 
 **SQL Server 2022, at compatibility level 140.** Level 140 is SQL Server 2017, the version Microsoft
 [confirmed for Navision 2015 to 2018](https://www.microsoft.com/en-us/dynamics-365/blog/?p=16225).
-Nothing here uses syntax newer than that. The container is pinned to an exact build; the comments in
-`compose.yaml` say why it is not the newest.
+Nothing in `nav_lab` uses syntax newer than that; `nav_admin` belongs to the server and needs 2022. The
+container is pinned to an exact build; the comments in `compose.yaml` say why it is not the newest.
 
 **One core per query by default.** Microsoft's
 [advice for Navision](https://learn.microsoft.com/en-us/previous-versions/dynamicsnav-2018-developer/installation-considerations-for-microsoft-sql-server)
@@ -57,6 +71,23 @@ change, so a procedure's history is its file's history.
 and adding them would break its own posting and table changes. `ops.CheckLedgers` looks for the damage
 instead. The lab's own tables have constraints for every rule.
 
+**Administration in a database of its own.** `nav_admin` holds the procedures for backups, restores,
+maintenance and jobs, and what they did. Restoring the company, or losing it, takes none of that along.
+A server that holds nothing but the backup files can still restore them.
+
+**Backups by age, not by the clock.** SQL Server Agent does not make up for what it missed, and a lab is off
+at night. So one job runs every 15 minutes and takes whichever backup is due. On a server that never sleeps,
+`@Kind` and a schedule of its own put the full backup into the quiet hours.
+
+**A restore reads the files, not `msdb`.** `msdb` knows every backup and is the usual source for a restore
+script. It is also on the server that was lost. `dbo.RestoreCopy` reads the headers of the files and follows
+the log sequence numbers from one to the next.
+
+**Pages by how full they are, not by fragmentation.** The old rule, reorganize from 5% and rebuild from 30%,
+is about the order of pages, which an SSD does not care for. Half-empty pages take up memory, and that is
+scarce here. For many databases Ola Hallengren's scripts would be the better choice; for one, a hundred lines
+that can be read in a sitting are.
+
 ## Error numbers
 
 | Range | From |
@@ -65,3 +96,4 @@ instead. The lab's own tables have constraints for every rule.
 | 52001 to 52099 | `rpt` |
 | 53001 to 53099 | `sim` |
 | 54001 to 54099 | `ops` |
+| 55001 to 55099 | `nav_admin` |

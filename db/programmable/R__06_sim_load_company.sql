@@ -120,6 +120,11 @@ BEGIN
         THROW 53003, 'The database already holds a company. Empty it first with: make reset', 1;
     END;
 
+    -- Years of trade in a few minutes would only fill the log. Leaving the FULL model breaks the chain of log
+    -- backups, so the next backup after the load is a full one. The statement is in a string because Flyway
+    -- cannot run ALTER DATABASE in a transaction, and refuses a file that has both kinds.
+    EXEC sys.sp_executesql N'ALTER DATABASE CURRENT SET RECOVERY SIMPLE;';
+
     INSERT INTO sim.LoadedCompany (ScaleName, Seed, FirstMonday, LastDate)
     VALUES (@ScaleName, @Seed, DATEADD(DAY, 1 - 7 * @Weeks, @LastSunday), @LastSunday);
 
@@ -152,5 +157,6 @@ BEGIN
     EXEC sim.SetLedgerIndexes @Enabled = 1;
 
     UPDATE sim.LoadedCompany SET FinishedAt = SYSUTCDATETIME();
+    EXEC sys.sp_executesql N'ALTER DATABASE CURRENT SET RECOVERY FULL;';
 END;
 GO

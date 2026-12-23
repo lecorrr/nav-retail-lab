@@ -48,6 +48,10 @@ def test_the_company_is_marked_complete(tiny: Database) -> None:
     assert row["FinishedAt"] is not None
 
 
+def test_the_log_is_kept_again_after_the_load(tiny: Database) -> None:
+    assert tiny.value("SELECT recovery_model_desc FROM sys.databases WHERE database_id = DB_ID()") == "FULL"
+
+
 def test_trade_fills_every_week_up_to_the_last_day(tiny: Database) -> None:
     [row] = tiny.rows(
         "SELECT MIN([Posting Date]) AS first, MAX([Posting Date]) AS last,"

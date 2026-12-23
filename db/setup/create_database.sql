@@ -14,8 +14,9 @@ ALTER DATABASE [$(DatabaseName)] SET COMPATIBILITY_LEVEL = 140;
 IF (SELECT is_read_committed_snapshot_on FROM sys.databases WHERE name = N'$(DatabaseName)') = 0
     ALTER DATABASE [$(DatabaseName)] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
 
--- Until there are log backups, a full log would only grow.
-ALTER DATABASE [$(DatabaseName)] SET RECOVERY SIMPLE;
+-- Keeps the log until it is backed up, so the database can be restored to any moment. The first full backup
+-- starts that; until then SQL Server empties the log by itself.
+ALTER DATABASE [$(DatabaseName)] SET RECOVERY FULL;
 
 -- Steps big enough that a load of several gigabytes does not stop to grow hundreds of times.
 ALTER DATABASE [$(DatabaseName)] MODIFY FILE (NAME = [$(DatabaseName)], FILEGROWTH = 512MB);

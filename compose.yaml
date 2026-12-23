@@ -20,13 +20,22 @@ services:
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?run "make env" first}
       # Where sqlcmd looks for its password, so that it never appears on a command line.
       SQLCMDPASSWORD: ${MSSQL_SA_PASSWORD}
-      MSSQL_MEMORY_LIMIT_MB: ${SQL_MEMORY_MB:-4096}
       MSSQL_AGENT_ENABLED: "true"
+    # A hard stop for the whole container, and no swap. SQL Server sees the limit and keeps to 80% of it by itself,
+    # which is 2 GB. docs/administration.md has the measurements.
+    mem_limit: ${SQL_MEMORY_LIMIT_MB:-2560}m
+    memswap_limit: ${SQL_MEMORY_LIMIT_MB:-2560}m
     ports:
       - 127.0.0.1:${SQL_PORT:-14330}:1433
     volumes:
       - sql-data:/var/opt/mssql
+      # Apart from the data, so that losing one does not lose the other.
+      - sql-backup:/backup
       - ./db/setup:/lab/setup:ro
+    post_start:
+      # A new volume belongs to root, and SQL Server runs as mssql.
+      - command: [chown, mssql, /backup]
+        user: root
     stop_grace_period: 1m
     healthcheck:
       # After a restart the server answers before its databases are open again, and a command that comes in
@@ -64,7 +73,7 @@ services:
       FLYWAY_URL: jdbc:sqlserver://sql:1433;databaseName=${LAB_DB:-nav_lab};encrypt=true;trustServerCertificate=true
       FLYWAY_USER: sa
       FLYWAY_PASSWORD: ${MSSQL_SA_PASSWORD}
-      FLYWAY_LOCATIONS: filesystem:/db/migrations,filesystem:/db/programmable
+      FLYWAY_LOCATIONS: filesystem:/db${LAB_FOLDER:-}/migrations,filesystem:/db${LAB_FOLDER:-}/programmable
       FLYWAY_PLACEHOLDER_REPLACEMENT: "false"
     volumes:
       - ./db:/db:ro
@@ -72,3 +81,4 @@ services:
 
 volumes:
   sql-data:
+  sql-backup:

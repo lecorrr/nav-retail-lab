@@ -60,6 +60,31 @@ def test_an_entry_without_its_value(healthy: Company, db: Database) -> None:
     assert problems(db) == [("quantity without value entry", "CENTRAL", "2")]
 
 
+def test_a_value_entry_without_its_ledger_entry(healthy: Company, db: Database) -> None:
+    healthy.insert(
+        "Value Entry",
+        {
+            "Entry No_": 3,
+            "Item No_": "1001",
+            "Location Code": "CENTRAL",
+            "Posting Date": JUNE_1,
+            "Item Ledger Entry No_": 999,
+            "Item Ledger Entry Quantity": 5,
+            "Cost Amount (Actual)": 50,
+        },
+    )
+    # Six are in stock, and the report says eleven.
+    [row] = db.rows("EXEC rpt.StockOnDate @OnDate = '20260630'")
+    assert row["Quantity"] == 11
+    assert problems(db) == [("value entry without ledger entry", "CENTRAL", "3")]
+
+
+@pytest.mark.parametrize("field", ["Item No_", "Variant Code", "Location Code"])
+def test_a_value_entry_for_other_goods_than_its_ledger_entry(healthy: Company, db: Database, field: str) -> None:
+    db.run(f"UPDATE nav.[Value Entry] SET [{field}] = N'OTHER' WHERE [Entry No_] = 2")
+    assert [problem for problem, *_ in problems(db)] == ["value entry without ledger entry"]
+
+
 def test_value_left_where_there_is_no_stock(healthy: Company, db: Database) -> None:
     healthy.location("S001")
     healthy.post("S001", 2, JUNE_1, cost=20)

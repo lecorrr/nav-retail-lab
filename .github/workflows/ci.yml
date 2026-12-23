@@ -38,11 +38,32 @@ jobs:
           make load SCALE=small
           make verify
           make proposal
+      - name: Run the scheduled jobs
+        run: |
+          make backup
+          make maintain
+          make drill
+          make jobs
+          make deadlocks
       - name: Start again, as after a reboot
         run: |
           docker compose restart sql
           make up
           make verify
+      - name: Lose the data, and get it back from the backup files alone
+        run: |
+          make stock > before.txt
+          moment=$(date -u '+%F %T')
+          sleep 1
+          make backup
+          docker compose down
+          docker volume rm nav-retail-lab_sql-data
+          make up
+          make restore AT="$moment"
+          docker compose exec -T sql /opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa \
+            -Q "DROP DATABASE nav_lab; ALTER DATABASE nav_lab_copy MODIFY NAME = nav_lab"
+          make up
+          make stock | diff before.txt -
       - name: Server log
         if: failure()
         run: docker compose logs --tail 200 sql

@@ -1,56 +1,90 @@
 .DEFAULT_GOAL := help
-.PHONY: help env up down load verify stock turnover proposal sql lint test check reset
+.PHONY: help env settings up down load verify stock turnover proposal jobs backup maintain drill restore deadlocks \
+	sql lint test check reset
 
 -include .env
-export MSSQL_SA_PASSWORD
+PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD
+export $(PASSWORDS)
 export NAVLAB_PORT := $(or $(SQL_PORT),14330)
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages and pytest
 # plugins ahead of the virtual environment's.
 unexport PYTHONPATH
 
 LAB_DB := nav_lab
+ADMIN_DB := nav_admin
 TEST_DB := nav_lab_test
+TEST_ADMIN_DB := nav_admin_test
 SCALE ?= small
 DATE ?= 2026-12-20
 FROM ?= 2026-01-01
 TO ?= 2026-12-20
+COPY ?= $(LAB_DB)_copy
+
+# Everyday commands use logins that can do their own work and nothing else. sa is left for setting up and
+# restoring. db/setup/logins.sql has the rights.
+LOGIN = sa
+export SQLCMDPASSWORD = $(MSSQL_SA_PASSWORD)
+stock turnover: LOGIN = nav_reports
+stock turnover: SQLCMDPASSWORD = $(NAV_REPORTS_PASSWORD)
+proposal: LOGIN = nav_planner
+proposal: SQLCMDPASSWORD = $(NAV_PLANNER_PASSWORD)
+verify jobs backup maintain drill deadlocks: LOGIN = nav_operator
+verify jobs backup maintain drill deadlocks: SQLCMDPASSWORD = $(NAV_OPERATOR_PASSWORD)
 
 COMPOSE := docker compose
+# Passwords go through the environment (-e with a name alone), so that none appears on a command line.
 # -I turns quoted identifiers on, which writing to a table with an indexed view needs. -b makes an SQL
 # error fail the command, and -r1 sends messages to stderr, so progress shows as it happens. The locale
 # keeps Ukrainian names readable.
-SQLCMD := $(COMPOSE) exec -T -e LC_ALL=C.UTF-8 sql /opt/mssql-tools18/bin/sqlcmd -C -I -b -r1 -S localhost -U sa
+IN_SQL := $(COMPOSE) exec -T -e LC_ALL=C.UTF-8 -e SQLCMDPASSWORD $(PASSWORDS:%=-e %) sql
+SQLCMD = $(IN_SQL) /opt/mssql-tools18/bin/sqlcmd -C -I -b -r1 -S localhost -U $(LOGIN)
 TABLE := -W -s "|"
 
 help:
-	@echo "env       write .env with a generated password"
-	@echo "up        start SQL Server, create the database and apply the migrations"
-	@echo "load      build the company: make load SCALE=tiny, small or full"
-	@echo "verify    list broken entries in the ledgers, and fail if there are any"
-	@echo "stock     stock on a day: make stock DATE=2026-11-30 STORE=S001"
-	@echo "turnover  stock turnover: make turnover FROM=2026-01-01 TO=2026-06-30"
-	@echo "proposal  what the stores need as of a day: make proposal DATE=2026-12-20"
-	@echo "sql       open sqlcmd in the database"
-	@echo "check     lint and test"
-	@echo "lint      format, lint and type checks"
-	@echo "test      the tests, in a database of their own"
-	@echo "reset     delete the database and create it empty"
-	@echo "down      stop SQL Server; the data stays"
+	@echo "env        write .env with generated passwords, or add those that are missing"
+	@echo "up         start SQL Server, create or update the databases, the logins and the jobs"
+	@echo "load       build the company: make load SCALE=tiny, small or full"
+	@echo "verify     list broken entries in the ledgers, and fail if there are any"
+	@echo "stock      stock on a day: make stock DATE=2026-11-30 STORE=S001"
+	@echo "turnover   stock turnover: make turnover FROM=2026-01-01 TO=2026-06-30"
+	@echo "proposal   what the stores need as of a day: make proposal DATE=2026-12-20"
+	@echo "jobs       the scheduled jobs: last run, next run, errors"
+	@echo "backup     run the backup job now"
+	@echo "maintain   run the maintenance job now"
+	@echo "drill      restore a copy from the backups, check it and drop it"
+	@echo "restore    keep a copy of a moment: make restore AT='2026-12-20 14:02' (the server's time, UTC)"
+	@echo "deadlocks  who was in a deadlock in the last seven days, and over what"
+	@echo "sql        open sqlcmd in the database"
+	@echo "check      lint and test"
+	@echo "lint       format, lint and type checks"
+	@echo "test       the tests, in databases of their own"
+	@echo "reset      delete the database and create it empty"
+	@echo "down       stop SQL Server; the data stays"
 
 env:
-	@test ! -e .env || { echo ".env is there already"; exit 1; }
-	@umask 077; printf 'MSSQL_SA_PASSWORD=Lab-%s\nSQL_PORT=14330\nSQL_MEMORY_MB=4096\n' "$$(openssl rand -hex 16)" > .env
-	@echo "wrote .env"
+	@umask 077; touch .env; test -z "$$(tail -c 1 .env)" || echo >> .env; \
+	$(foreach name,$(PASSWORDS),grep -q '^$(name)=.' .env || \
+		{ echo "$(name)=Lab-$$(openssl rand -hex 16)" >> .env; echo ".env: added $(name)"; };) \
+	echo ".env has every password"
 
-# Creates or updates one database: $(call deploy,name)
+# An .env from an older version lacks the newer passwords.
+settings:
+	@$(foreach name,$(PASSWORDS),test -n "$($(name))" || { echo '.env has no $(name). Add it with: make env'; exit 1; };)
+
+# Creates or updates a company's database and the admin database that looks after it:
+# $(call deploy,company database,admin database)
 define deploy
 	$(COMPOSE) up --detach --wait sql
+	$(SQLCMD) -v DatabaseName=$(2) -i /lab/setup/create_admin_database.sql
+	LAB_DB=$(2) LAB_FOLDER=/admin $(COMPOSE) run --rm migrate
 	$(SQLCMD) -v DatabaseName=$(1) -i /lab/setup/create_database.sql
 	LAB_DB=$(1) $(COMPOSE) run --rm migrate
+	$(SQLCMD) -v CompanyDatabase=$(1) AdminDatabase=$(2) -i /lab/setup/logins.sql
 endef
 
-up:
-	$(call deploy,$(LAB_DB))
+up: settings
+	$(call deploy,$(LAB_DB),$(ADMIN_DB))
+	$(SQLCMD) -d $(ADMIN_DB) -Q "EXEC dbo.CreateJobs @DatabaseName = N'$(LAB_DB)'"
 
 down:
 	$(COMPOSE) down
@@ -58,8 +92,12 @@ down:
 load:
 	$(SQLCMD) -d $(LAB_DB) -Q "EXEC sim.LoadCompany @ScaleName = '$(SCALE)'"
 
+# A warning fails it too, here and in the pipeline, where nobody would read it.
 verify:
-	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC ops.CheckLedgers @FailOnFinding = 1"
+	@output=$$($(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC ops.CheckLedgers @FailOnFinding = 1" 2>&1); status=$$?; \
+	printf '%s\n' "$$output"; \
+	if printf '%s' "$$output" | grep -qi warning; then echo "verify: a warning counts as a failure"; exit 1; fi; \
+	exit $$status
 
 stock:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.StockOnDate @OnDate = '$(DATE)', @LocationCode = $(if $(STORE),N'$(STORE)',NULL)"
@@ -70,6 +108,24 @@ turnover:
 proposal:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC repl.CreateProposal @AsOfDate = '$(DATE)'"
 
+jobs:
+	$(SQLCMD) -d $(ADMIN_DB) $(TABLE) -Q "EXEC dbo.ListJobs @FailOnFailure = 1"
+
+backup:
+	$(SQLCMD) -d $(ADMIN_DB) -Q "EXEC dbo.RunJob @JobName = N'$(LAB_DB) backup'"
+
+maintain:
+	$(SQLCMD) -d $(ADMIN_DB) -Q "EXEC dbo.RunJob @JobName = N'$(LAB_DB) maintenance'"
+
+drill:
+	$(SQLCMD) -d $(ADMIN_DB) -Q "EXEC dbo.RunJob @JobName = N'$(LAB_DB) restore drill'"
+
+restore:
+	$(SQLCMD) -d $(ADMIN_DB) -Q "EXEC dbo.RestoreCopy @DatabaseName = N'$(LAB_DB)', @CopyName = N'$(COPY)', @StopAt = $(if $(AT),'$(AT)',NULL)"
+
+deadlocks:
+	$(SQLCMD) -d $(ADMIN_DB) $(TABLE) -Q "EXEC dbo.DeadlockReport"
+
 sql:
 	$(COMPOSE) exec -e LC_ALL=C.UTF-8 sql /opt/mssql-tools18/bin/sqlcmd -C -I -S localhost -U sa -d $(LAB_DB)
 
@@ -77,16 +133,16 @@ lint:
 	uv run ruff format --check .
 	uv run ruff check .
 	uv run mypy
-	uv run sqlfluff lint db/migrations db/programmable
+	uv run sqlfluff lint db/migrations db/programmable db/admin
 
-test:
-	$(call deploy,$(TEST_DB))
+test: settings
+	$(call deploy,$(TEST_DB),$(TEST_ADMIN_DB))
 	uv run pytest
 
 check: lint test
 
-reset:
+reset: settings
 	@printf 'This deletes the database $(LAB_DB) with everything in it. Type yes to go on: '; read answer; test "$$answer" = yes
 	$(COMPOSE) up --detach --wait sql
 	$(SQLCMD) -Q "IF DB_ID(N'$(LAB_DB)') IS NOT NULL BEGIN ALTER DATABASE $(LAB_DB) SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE $(LAB_DB); END"
-	$(call deploy,$(LAB_DB))
+	@$(MAKE) --no-print-directory up

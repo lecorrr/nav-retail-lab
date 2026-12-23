@@ -67,6 +67,25 @@ BEGIN
     WHERE e.[Quantity] <> COALESCE(v.Quantity, 0)
     OPTION (MAXDOP 4);
 
+    -- And the other way round: every value entry belongs to an item ledger entry for the same goods in the same
+    -- place. The reports add up the value entries, so they would count goods and money that no ledger entry has.
+    INSERT INTO #Finding (Problem, LocationCode, ItemNo, Reference, Expected, Actual)
+    SELECT
+        'value entry without ledger entry', v.[Location Code], v.[Item No_], CAST(v.[Entry No_] AS nvarchar(40)),
+        0, v.[Cost Amount (Actual)]
+    FROM nav.[Value Entry] AS v
+    WHERE NOT EXISTS
+        (
+            SELECT 1
+            FROM nav.[Item Ledger Entry] AS e
+            WHERE
+                e.[Entry No_] = v.[Item Ledger Entry No_]
+                AND e.[Item No_] = v.[Item No_]
+                AND e.[Variant Code] = v.[Variant Code]
+                AND e.[Location Code] = v.[Location Code]
+        )
+    OPTION (MAXDOP 4);
+
     -- Nothing in stock is worth nothing.
     INSERT INTO #Finding (Problem, LocationCode, ItemNo, Reference, Expected, Actual)
     SELECT 'value without stock', [Location Code], [Item No_], N'', 0, SUM([Cost Amount (Actual)])

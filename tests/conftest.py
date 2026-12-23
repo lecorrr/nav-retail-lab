@@ -1,6 +1,6 @@
-"""A connection to the test database, and a small Navision company to fill by hand.
+"""Connections to the test databases, and a small Navision company to fill by hand.
 
-`make test` creates the database. Without a server the tests are skipped on a laptop and fail in the
+`make test` creates the databases. Without a server the tests are skipped on a laptop and fail in the
 pipeline, where skipping would hide that nothing was tested.
 """
 
@@ -15,6 +15,9 @@ from typing import Any
 import pymssql
 import pytest
 
+COMPANY_DB = "nav_lab_test"
+ADMIN_DB = "nav_admin_test"
+JOBS = [f"{COMPANY_DB} {task}" for task in ("backup", "ledger check", "maintenance", "restore drill")]
 AS_OF = dt.date(2026, 6, 30)
 BLANK_DATE = dt.datetime(1753, 1, 1)
 SALE, TRANSFER = 1, 4
@@ -46,13 +49,13 @@ TABLES = (
 class Database:
     """Runs statements and hands rows back as dictionaries."""
 
-    def __init__(self) -> None:
+    def __init__(self, name: str = COMPANY_DB, login: str = "sa") -> None:
         self.connection = pymssql.connect(
             server=os.environ.get("NAVLAB_HOST", "127.0.0.1"),
             port=os.environ.get("NAVLAB_PORT", "14330"),
-            user=os.environ.get("NAVLAB_USER", "sa"),
-            password=os.environ["MSSQL_SA_PASSWORD"],
-            database=os.environ.get("NAVLAB_TEST_DB", "nav_lab_test"),
+            user=login,
+            password=os.environ["MSSQL_SA_PASSWORD" if login == "sa" else f"{login.upper()}_PASSWORD"],
+            database=name,
             autocommit=True,
             login_timeout=10,
             timeout=600,
@@ -68,6 +71,18 @@ class Database:
             cursor.execute(sql, parameters)
             while cursor.nextset():  # an error raised after a result set shows up only here
                 pass
+
+    def messages(self, sql: str, *parameters: Value) -> list[str]:
+        """What a statement prints."""
+        printed: list[str] = []
+
+        def keep(_state: int, _severity: int, _server: bytes, _procedure: bytes, _line: int, text: bytes) -> None:
+            printed.append(text.decode())
+
+        self.connection._conn.set_msghandler(keep)
+        self.run(sql, *parameters)
+        self.connection._conn.set_msghandler(None)
+        return printed
 
     def value(self, sql: str, *parameters: Value) -> Any:
         """The single value a query returns. It may have no name, as in SELECT COUNT(*), which a cursor
@@ -230,6 +245,38 @@ def second_connection(server: None) -> Iterator[Database]:
     database = Database()
     yield database
     database.close()
+
+
+@pytest.fixture
+def admin(db: Database) -> Iterator[Database]:
+    """The admin database. There are no backups of the test company yet, and the next one starts a new chain."""
+    database = Database(ADMIN_DB)
+    clean_up(database)
+    database.run(f"ALTER DATABASE {COMPANY_DB} SET RECOVERY SIMPLE")
+    database.run(f"ALTER DATABASE {COMPANY_DB} SET RECOVERY FULL")
+    yield database
+    clean_up(database)
+    database.close()
+
+
+@pytest.fixture
+def jobs(admin: Database) -> Database:
+    """The admin database with the jobs of the test company. They are switched off, so that they run when a test
+    starts them and never by the clock."""
+    admin.run(f"EXEC dbo.CreateJobs '{COMPANY_DB}'")
+    for job in JOBS:
+        admin.run("EXEC msdb.dbo.sp_update_job @job_name = %s, @enabled = 0", job)
+    return admin
+
+
+def clean_up(admin: Database) -> None:
+    for row in admin.rows("SELECT name FROM sys.databases WHERE name LIKE %s", f"{COMPANY_DB}[_]%"):
+        admin.run(f"DROP DATABASE [{row['name']}]")
+    for row in admin.rows("SELECT name FROM msdb.dbo.sysjobs WHERE name LIKE %s", f"{COMPANY_DB} %"):
+        admin.run("EXEC msdb.dbo.sp_delete_job @job_name = %s", row["name"])
+    admin.run(f"EXEC master.sys.xp_delete_files '/backup/{COMPANY_DB}/*', '/backup/{COMPANY_DB}_scratch/*'")
+    admin.run("DELETE FROM dbo.RestoreDrill")
+    admin.run("DELETE FROM dbo.MaintenanceStep")
 
 
 @pytest.fixture
