@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2 (2026-12-23)
+
+- After a restart, `make up`, `make test` and `make reset` wait until every database is open. They could
+  start too early and fail, because SQL Server answers before it has opened its databases.
+
 ## 0.1.1 (2026-12-23)
 
 - `ops.CheckLedgers` no longer prints a warning about NULLs that are not there. SQL Server gives it when

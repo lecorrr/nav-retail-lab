@@ -29,7 +29,24 @@ services:
       - ./db/setup:/lab/setup:ro
     stop_grace_period: 1m
     healthcheck:
-      test: ["CMD", "/opt/mssql-tools18/bin/sqlcmd", "-C", "-S", "localhost", "-U", "sa", "-l", "5", "-b", "-Q", "SELECT 1"]
+      # After a restart the server answers before its databases are open again, and a command that comes in
+      # between fails. A database has a collation once it takes connections; 1 and 6 are restoring and offline.
+      test:
+        - CMD
+        - /opt/mssql-tools18/bin/sqlcmd
+        - -C
+        - -S
+        - localhost
+        - -U
+        - sa
+        - -l
+        - "5"
+        - -b
+        - -Q
+        - >-
+          IF EXISTS (SELECT 1 FROM sys.databases
+          WHERE state NOT IN (1, 6) AND DATABASEPROPERTYEX(name, 'Collation') IS NULL)
+          THROW 50000, 'A database is not open yet.', 1;
       interval: 5s
       timeout: 10s
       retries: 24

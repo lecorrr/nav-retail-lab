@@ -87,5 +87,6 @@ check: lint test
 
 reset:
 	@printf 'This deletes the database $(LAB_DB) with everything in it. Type yes to go on: '; read answer; test "$$answer" = yes
+	$(COMPOSE) up --detach --wait sql
 	$(SQLCMD) -Q "IF DB_ID(N'$(LAB_DB)') IS NOT NULL BEGIN ALTER DATABASE $(LAB_DB) SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE $(LAB_DB); END"
 	$(call deploy,$(LAB_DB))
