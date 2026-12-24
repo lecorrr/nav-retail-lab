@@ -40,6 +40,46 @@ def test_navision_tables_have_no_nulls(db: Database) -> None:
     )
 
 
+def test_the_labs_own_tables_follow_its_rules(db: Database) -> None:
+    broken = db.rows(
+        """
+        SELECT k.name AS place, 'foreign key without an index' AS rule_broken
+        FROM sys.foreign_keys AS k
+        INNER JOIN sys.foreign_key_columns AS c
+            ON c.constraint_object_id = k.object_id AND c.constraint_column_id = 1
+        WHERE NOT EXISTS
+            (
+                SELECT 1
+                FROM sys.index_columns AS i
+                WHERE i.object_id = k.parent_object_id AND i.column_id = c.parent_column_id AND i.key_ordinal = 1
+            )
+        UNION ALL
+        SELECT name, 'constraint without a name of its own'
+        FROM
+            (
+                SELECT name, is_system_named, schema_id FROM sys.check_constraints
+                UNION ALL SELECT name, is_system_named, schema_id FROM sys.default_constraints
+                UNION ALL SELECT name, is_system_named, schema_id FROM sys.key_constraints
+            ) AS constraints
+        WHERE is_system_named = 1 AND SCHEMA_NAME(schema_id) <> 'dbo'
+        UNION ALL
+        SELECT CONCAT(t.name, '.', c.name), CONCAT('type ', TYPE_NAME(c.user_type_id))
+        FROM sys.columns AS c
+        INNER JOIN sys.tables AS t ON t.object_id = c.object_id
+        WHERE
+            SCHEMA_NAME(t.schema_id) <> 'dbo'
+            AND TYPE_NAME(c.user_type_id)
+                IN ('float', 'real', 'money', 'smallmoney', 'datetime', 'smalldatetime', 'text', 'ntext', 'char')
+        """
+    )
+    assert {(row["place"], row["rule_broken"]) for row in broken} == {
+        # Nobody deletes a scale, a category or an item by itself, which is when the index would be used.
+        ("FK_LoadedCompany_Scale", "foreign key without an index"),
+        ("FK_WarehouseItem_Category", "foreign key without an index"),
+        ("FK_StoreItem_WarehouseItem", "foreign key without an index"),
+    }
+
+
 @pytest.fixture
 def report_reader(db: Database) -> str:
     db.run("IF USER_ID('test_reader') IS NULL CREATE USER test_reader WITHOUT LOGIN")
