@@ -9,15 +9,21 @@ IF SUSER_ID(N'nav_planner') IS NULL
     CREATE LOGIN nav_planner WITH PASSWORD = N'$(NAV_PLANNER_PASSWORD)';
 IF SUSER_ID(N'nav_operator') IS NULL
     CREATE LOGIN nav_operator WITH PASSWORD = N'$(NAV_OPERATOR_PASSWORD)';
+IF SUSER_ID(N'nav_counter') IS NULL
+    CREATE LOGIN nav_counter WITH PASSWORD = N'$(NAV_COUNTER_PASSWORD)';
+IF SUSER_ID(N'nav_supervisor') IS NULL
+    CREATE LOGIN nav_supervisor WITH PASSWORD = N'$(NAV_SUPERVISOR_PASSWORD)';
 ALTER LOGIN nav_reports WITH PASSWORD = N'$(NAV_REPORTS_PASSWORD)';
 ALTER LOGIN nav_planner WITH PASSWORD = N'$(NAV_PLANNER_PASSWORD)';
 ALTER LOGIN nav_operator WITH PASSWORD = N'$(NAV_OPERATOR_PASSWORD)';
+ALTER LOGIN nav_counter WITH PASSWORD = N'$(NAV_COUNTER_PASSWORD)';
+ALTER LOGIN nav_supervisor WITH PASSWORD = N'$(NAV_SUPERVISOR_PASSWORD)';
 -- Reading the recorded deadlocks takes this right.
 GRANT VIEW SERVER STATE TO nav_operator;
 GO
 
--- The company: reports for one, proposals for the other, the ledger check for the third. None of them can read
--- a table.
+-- The company: reports, proposals, the ledger check, and the two sides of a stock count. None of the five can read a
+-- table.
 USE [$(CompanyDatabase)];
 GO
 IF USER_ID(N'nav_reports') IS NULL
@@ -26,12 +32,20 @@ IF USER_ID(N'nav_planner') IS NULL
     CREATE USER nav_planner FOR LOGIN nav_planner;
 IF USER_ID(N'nav_operator') IS NULL
     CREATE USER nav_operator FOR LOGIN nav_operator;
+IF USER_ID(N'nav_counter') IS NULL
+    CREATE USER nav_counter FOR LOGIN nav_counter;
+IF USER_ID(N'nav_supervisor') IS NULL
+    CREATE USER nav_supervisor FOR LOGIN nav_supervisor;
 ALTER USER nav_reports WITH LOGIN = nav_reports;
 ALTER USER nav_planner WITH LOGIN = nav_planner;
 ALTER USER nav_operator WITH LOGIN = nav_operator;
+ALTER USER nav_counter WITH LOGIN = nav_counter;
+ALTER USER nav_supervisor WITH LOGIN = nav_supervisor;
 ALTER ROLE ReportReader ADD MEMBER nav_reports;
 ALTER ROLE ReplenishmentPlanner ADD MEMBER nav_planner;
 ALTER ROLE Operator ADD MEMBER nav_operator;
+ALTER ROLE StockCounter ADD MEMBER nav_counter;
+ALTER ROLE StockCountSupervisor ADD MEMBER nav_supervisor;
 GO
 
 USE [$(AdminDatabase)];

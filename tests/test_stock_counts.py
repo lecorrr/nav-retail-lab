@@ -6,12 +6,13 @@ import datetime as dt
 import json
 import threading
 import uuid
+from collections.abc import Iterator
 from decimal import Decimal
 from typing import Any
 
 import pymssql
 import pytest
-from conftest import Company, Database, Row
+from conftest import COMPANY_DB, Company, Database, Row
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
@@ -475,3 +476,43 @@ def test_the_app_gets_every_item_with_each_of_its_bar_codes(store: Company, db: 
         ("1002", ""),
         ("1003", ""),
     ]
+
+
+@pytest.fixture
+def counter(count: Count) -> Iterator[Count]:
+    """The count as nav_counter sees it."""
+    connection = Database(COMPANY_DB, "nav_counter")
+    yield Count(connection, count.company, count.no)
+    connection.close()
+
+
+def test_a_counter_scans_and_does_not_see_the_books(counter: Count, count: Count) -> None:
+    counter.scan(quantity=7)
+    assert counter.db.value("EXEC cnt.GetRights") is False
+    assert counter.db.rows("EXEC cnt.ListItems") != []
+    for forbidden in (
+        counter.differences,
+        counter.close,
+        counter.recount,
+        lambda: counter.db.run("EXEC cnt.StartCount N'S002', N'Олена'"),
+        lambda: counter.db.run("EXEC cnt.CancelCount %d, N'Олена'", count.no),
+        lambda: counter.db.rows("SELECT * FROM cnt.CountResult(%d)", count.no),
+        lambda: counter.db.rows("SELECT * FROM cnt.Scan"),
+    ):
+        with pytest.raises(pymssql.Error, match="permission was denied"):
+            forbidden()
+
+
+def test_a_supervisor_does_everything_in_a_count_and_reads_no_table(count: Count) -> None:
+    supervisor = Count(Database(COMPANY_DB, "nav_supervisor"), count.company, count.no)
+    assert supervisor.db.value("EXEC cnt.GetRights") is True
+    supervisor.scan(quantity=7)
+    supervisor.recount()
+    supervisor.listen()
+    supervisor.scan(quantity=10)
+    assert supervisor.differences() == {}
+    supervisor.close()
+    for table in ("cnt.Scan", "nav.[Item]", "nav.[Item Ledger Entry]"):
+        with pytest.raises(pymssql.Error, match="permission was denied"):
+            supervisor.db.rows(f"SELECT TOP (1) 1 AS x FROM {table}")
+    supervisor.db.close()

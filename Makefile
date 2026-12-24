@@ -3,7 +3,8 @@
 	jobs backup maintain drill restore deadlocks sql lint test check reset
 
 -include .env
-PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD
+PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
+	NAV_COUNTER_PASSWORD NAV_SUPERVISOR_PASSWORD
 export $(PASSWORDS)
 export NAVLAB_PORT := $(or $(SQL_PORT),14330)
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages and pytest
