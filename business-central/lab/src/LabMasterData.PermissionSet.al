@@ -1,0 +1,8 @@
+namespace Lecorrr.Lab;
+
+permissionset 50120 "Lab Master Data"
+{
+    Caption = 'Lab Master Data';
+    Assignable = true;
+    Permissions = codeunit "Lab Master Data" = X;
+}

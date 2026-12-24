@@ -190,3 +190,35 @@ def test_orders_are_recorded_once(shops: Company, db: Database, propose: Propose
         order(db, proposal, S001="1003", S002="1004")
     with pytest.raises(pymssql.Error, match="Only a draft or a released proposal"):
         db.run("EXEC repl.CancelProposal %d", proposal)
+
+
+def test_the_demo_company_is_told_what_the_proposal_is_about(shops: Company, db: Database, propose: Propose) -> None:
+    shops.location("S001")
+    shops.location("S002")
+    shops.location("S003")  # gets nothing
+    shops.insert("Location", {"Code": "TRANSIT", "Name": "On the road", "Use As In-Transit": 1})
+    shops.item("1002")
+    propose()
+    proposal = release(db)
+
+    def told() -> dict[str, Any]:
+        document: dict[str, Any] = json.loads(db.value("EXEC sim.ExportMasterData %d", proposal))
+        return document
+
+    assert told() == {
+        "nextTransferOrderNo": "TO000001",
+        "locations": [
+            {"code": "CENTRAL", "name": "Location CENTRAL", "isInTransit": False},
+            {"code": "S001", "name": "Location S001", "isInTransit": False},
+            {"code": "S002", "name": "Location S002", "isInTransit": False},
+            {"code": "TRANSIT", "name": "On the road", "isInTransit": True},
+        ],
+        "routes": [
+            {"from": "CENTRAL", "to": "S001", "through": "TRANSIT"},
+            {"from": "CENTRAL", "to": "S002", "through": "TRANSIT"},
+        ],
+        "items": [{"no": "1001", "description": "Item 1001", "unit": ""}],
+    }
+    for number in ("TO005310", "TO000999", "1001"):
+        shops.insert("Transfer Header", {"No_": number})
+    assert told()["nextTransferOrderNo"] == "TO005311"
