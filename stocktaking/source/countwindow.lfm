@@ -1,0 +1,260 @@
+object CountWindow: TCountWindow
+  Left = 380
+  Height = 680
+  Top = 120
+  Width = 900
+  ActiveControl = ScanEdit
+  Caption = 'Інвентаризація'
+  ClientHeight = 680
+  ClientWidth = 900
+  Constraints.MinHeight = 560
+  Constraints.MinWidth = 720
+  KeyPreview = True
+  Position = poScreenCenter
+  OnCloseQuery = FormCloseQuery
+  OnDestroy = FormDestroy
+  OnKeyDown = FormKeyDown
+  object HeadPanel: TPanel
+    Top = 0
+    Height = 72
+    Align = alTop
+    AutoSize = True
+    BevelOuter = bvNone
+    BorderSpacing.Around = 14
+    TabOrder = 0
+    object ShelfPanel: TPanel
+      Width = 280
+      Align = alRight
+      BevelOuter = bvNone
+      TabOrder = 0
+      object PersonLabel: TLabel
+        Top = 0
+        Align = alTop
+        Alignment = taRightJustify
+        Caption = 'Рахує'
+      end
+      object ShelfFields: TPanel
+        Top = 20
+        Align = alTop
+        AutoSize = True
+        BevelOuter = bvNone
+        BorderSpacing.Top = 8
+        TabOrder = 0
+        object ShelfLabel: TLabel
+          Left = 0
+          Align = alLeft
+          BorderSpacing.Right = 8
+          Caption = 'Місце'
+          FocusControl = ShelfEdit
+          Layout = tlCenter
+        end
+        object ShelfEdit: TEdit
+          Left = 80
+          Width = 180
+          Align = alRight
+          MaxLength = 20
+          OnChange = ShelfEditChange
+          OnKeyPress = ShelfEditKeyPress
+          TabOrder = 0
+        end
+      end
+    end
+    object PlaceLabel: TLabel
+      Top = 0
+      Align = alTop
+      Caption = 'Магазин'
+      Font.Height = -24
+      Font.Style = [fsBold]
+      ParentFont = False
+    end
+    object FactsLabel: TLabel
+      Top = 30
+      Align = alTop
+      BorderSpacing.Top = 4
+      Caption = 'Підрахунок'
+    end
+  end
+  object ScanPanel: TPanel
+    Top = 100
+    Height = 120
+    Align = alTop
+    AutoSize = True
+    BevelOuter = bvNone
+    BorderSpacing.Left = 14
+    BorderSpacing.Right = 14
+    TabOrder = 1
+    object ScanLabel: TLabel
+      Top = 0
+      Align = alTop
+      Caption = 'Скануйте штрихкод або введіть номер товару'
+      FocusControl = ScanEdit
+    end
+    object ScanEdit: TEdit
+      Top = 20
+      Height = 48
+      Align = alTop
+      BorderSpacing.Top = 6
+      Font.Height = -30
+      MaxLength = 40
+      OnKeyPress = ScanEditKeyPress
+      ParentFont = False
+      TabOrder = 0
+    end
+    object HintLabel: TLabel
+      Top = 80
+      Align = alTop
+      BorderSpacing.Top = 6
+      Caption = '12*код: дванадцять штук     0*код: немає жодної     -1*код: зняти одну'
+      Font.Color = clGray
+      ParentFont = False
+    end
+  end
+  object ResultPanel: TPanel
+    Top = 220
+    Height = 84
+    Align = alTop
+    BevelOuter = bvNone
+    BorderSpacing.Around = 14
+    ParentBackground = False
+    ParentColor = False
+    TabOrder = 2
+    object ResultLabel: TLabel
+      Top = 0
+      Align = alTop
+      BorderSpacing.Left = 14
+      BorderSpacing.Top = 10
+      BorderSpacing.Right = 14
+      Font.Height = -22
+      Font.Style = [fsBold]
+      ParentFont = False
+      WordWrap = True
+    end
+    object TotalLabel: TLabel
+      Top = 40
+      Align = alTop
+      BorderSpacing.Left = 14
+      BorderSpacing.Top = 4
+      BorderSpacing.Right = 14
+    end
+  end
+  object RecountPanel: TPanel
+    Top = 320
+    Height = 40
+    Align = alTop
+    BevelOuter = bvNone
+    BorderSpacing.Left = 14
+    BorderSpacing.Right = 14
+    BorderSpacing.Bottom = 14
+    Color = 11007999
+    ParentBackground = False
+    ParentColor = False
+    TabOrder = 3
+    Visible = False
+    object RecountLabel: TLabel
+      Align = alClient
+      BorderSpacing.Around = 10
+      Layout = tlCenter
+      WordWrap = True
+    end
+  end
+  object LinkPanel: TPanel
+    Top = 640
+    Height = 40
+    Align = alBottom
+    BevelOuter = bvNone
+    ParentBackground = False
+    ParentColor = False
+    TabOrder = 6
+    object LinkLabel: TLabel
+      Align = alClient
+      BorderSpacing.Left = 14
+      BorderSpacing.Right = 14
+      Layout = tlCenter
+      WordWrap = True
+    end
+  end
+  object ButtonPanel: TPanel
+    Top = 580
+    Height = 40
+    Align = alBottom
+    BevelOuter = bvNone
+    BorderSpacing.Around = 14
+    TabOrder = 5
+    object TakeBackButton: TButton
+      Left = 0
+      Width = 230
+      Align = alLeft
+      Caption = 'Скасувати останнє (F8)'
+      OnClick = TakeBackButtonClick
+      TabOrder = 0
+    end
+    object DifferencesButton: TButton
+      Left = 240
+      Width = 200
+      Align = alLeft
+      BorderSpacing.Left = 10
+      Caption = 'Розбіжності (F9)'
+      OnClick = DifferencesButtonClick
+      TabOrder = 1
+    end
+    object LeaveButton: TButton
+      Left = 700
+      Width = 180
+      Align = alRight
+      Caption = 'Вийти'
+      OnClick = LeaveButtonClick
+      TabOrder = 2
+    end
+  end
+  object ScansGrid: TStringGrid
+    Align = alClient
+    BorderSpacing.Left = 14
+    BorderSpacing.Right = 14
+    AutoFillColumns = True
+    ColCount = 6
+    Columns = <    
+      item
+        SizePriority = 0
+        ReadOnly = True
+        Title.Caption = 'Час'
+        Width = 80
+      end    
+      item
+        SizePriority = 0
+        ReadOnly = True
+        Title.Caption = 'Номер'
+        Width = 110
+      end    
+      item
+        ReadOnly = True
+        Title.Caption = 'Товар'
+        Width = 240
+      end    
+      item
+        Alignment = taRightJustify
+        SizePriority = 0
+        ReadOnly = True
+        Title.Alignment = taRightJustify
+        Title.Caption = 'Кількість'
+        Width = 90
+      end    
+      item
+        SizePriority = 0
+        ReadOnly = True
+        Title.Caption = 'Місце'
+        Width = 120
+      end    
+      item
+        SizePriority = 0
+        ReadOnly = True
+        Title.Caption = 'Стан'
+        Width = 220
+      end>
+    FixedCols = 0
+    FocusRectVisible = False
+    Options = [goFixedVertLine, goFixedHorzLine, goHorzLine, goThumbTracking, goSmoothScroll]
+    RowCount = 1
+    TabOrder = 4
+    TabStop = False
+  end
+end
