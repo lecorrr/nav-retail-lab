@@ -1,0 +1,27 @@
+# What the lab changes in the compose file of aldevtools/MsDyn365Bc.On.Linux, which bc.sh downloads: an SQL Server that
+# is here already, ports that only this computer can reach, the database on disk instead of in memory, and limits.
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04
+    ports: !reset []
+    tmpfs: !reset []
+    mem_limit: 3g
+    memswap_limit: 3g
+
+  bc:
+    build: !reset null
+    ports: !override
+      - 127.0.0.1:${BC_DEV_PORT}:7049
+      - 127.0.0.1:${BC_ODATA_PORT}:7048
+      - 127.0.0.1:${BC_API_PORT}:7052
+      - 127.0.0.1:${BC_CLIENT_PORT}:7085
+      - 127.0.0.1:${BC_WEBCLIENT_PORT}:8080
+    mem_limit: 6g
+    memswap_limit: 6g
+
+# A small range of its own, as in ../compose.yaml.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${BC_SUBNET}

@@ -1,13 +1,22 @@
 .DEFAULT_GOAL := help
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
 	jobs backup maintain drill restore deadlocks sql lint test check reset \
-	release app app-test count
+	release app app-test count bc-build bc-up bc-test bc-down
 
 -include .env
-PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
+SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
 	NAV_COUNTER_PASSWORD NAV_SUPERVISOR_PASSWORD
+PASSWORDS := $(SQL_PASSWORDS) BC_PASSWORD
 export $(PASSWORDS)
 export NAVLAB_PORT := $(or $(SQL_PORT),14330)
+# Business Central's ports and network. A line in .env moves what something else on the computer has already, for
+# example BC_WEBCLIENT_PORT=8088.
+export BC_DEV_PORT := $(or $(BC_DEV_PORT),7049)
+export BC_ODATA_PORT := $(or $(BC_ODATA_PORT),7048)
+export BC_API_PORT := $(or $(BC_API_PORT),7052)
+export BC_CLIENT_PORT := $(or $(BC_CLIENT_PORT),7085)
+export BC_WEBCLIENT_PORT := $(or $(BC_WEBCLIENT_PORT),8080)
+export BC_SUBNET := $(or $(BC_SUBNET),198.18.66.16/28)
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages and pytest
 # plugins ahead of the virtual environment's.
 unexport PYTHONPATH
@@ -40,7 +49,7 @@ COMPOSE := docker compose
 # -I turns quoted identifiers on, which writing to a table with an indexed view needs. -b makes an SQL
 # error fail the command, and -r1 sends messages to stderr, apart from the tables. sqlcmd keeps both to itself
 # until a statement is done. The locale keeps Ukrainian names readable.
-IN_SQL := $(COMPOSE) exec -T -e LC_ALL=C.UTF-8 -e SQLCMDPASSWORD $(PASSWORDS:%=-e %) sql
+IN_SQL := $(COMPOSE) exec -T -e LC_ALL=C.UTF-8 -e SQLCMDPASSWORD $(SQL_PASSWORDS:%=-e %) sql
 SQLCMD = $(IN_SQL) /opt/mssql-tools18/bin/sqlcmd -C -I -b -r1 -S localhost -U $(LOGIN)
 TABLE := -W -s "|"
 PERIOD = @FromDate = '$(FROM)', @ToDate = '$(TO)', @LocationCode = $(if $(STORE),N'$(STORE)',NULL)
@@ -68,10 +77,14 @@ help:
 	@echo "sql        open sqlcmd in the database"
 	@echo "app        build the stocktaking app; needs the packages lazarus and tdsodbc"
 	@echo "count      count a store: make count, or make count ROLE=supervisor"
+	@echo "bc-up      start Business Central with the extension; downloads 3.5 GB the first time"
+	@echo "bc-down    stop Business Central; what was in it is gone, the downloads stay"
 	@echo "check      lint and test"
 	@echo "lint       format, lint and type checks"
 	@echo "test       the tests, in databases of their own"
 	@echo "app-test   the tests of the app; needs xvfb, openbox and xdotool as well"
+	@echo "bc-build   compile the extension"
+	@echo "bc-test    the tests of the extension, inside Business Central"
 	@echo "reset      delete the database and create it empty"
 	@echo "down       stop SQL Server; the data stays"
 
@@ -188,6 +201,18 @@ count: export STOCKTAKING_PASSWORD = $(NAV_$(shell echo $(ROLE) | tr a-z A-Z)_PA
 count: settings
 	stocktaking/build/stocktaking --host=127.0.0.1 --port=$(NAVLAB_PORT) --database=$(LAB_DB) --login=nav_$(ROLE) \
 		--folder='$(HOME)/.config/nav-retail-lab/$(ROLE)'
+
+bc-build:
+	business-central/bc.sh build
+
+bc-up: settings
+	business-central/bc.sh up
+
+bc-test: settings
+	business-central/bc.sh test
+
+bc-down: settings
+	business-central/bc.sh down
 
 check: lint test
 
