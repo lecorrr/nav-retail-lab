@@ -192,6 +192,18 @@ def test_orders_are_recorded_once(shops: Company, db: Database, propose: Propose
         db.run("EXEC repl.CancelProposal %d", proposal)
 
 
+def test_ordered_goods_are_on_their_way(shops: Company, db: Database, propose: Propose) -> None:
+    propose()
+    proposal = release(db)
+    with pytest.raises(pymssql.Error, match="no transfer orders to copy"):
+        db.run("EXEC sim.CopyTransferOrders %d", proposal)
+    order(db, proposal, S001="1001", S002="1002")
+    db.run("EXEC sim.CopyTransferOrders %d", proposal)
+    headers = db.rows("SELECT [No_] AS no, [Transfer-to Code] AS store FROM nav.[Transfer Header] ORDER BY [No_]")
+    assert [(header["no"], header["store"]) for header in headers] == [("1001", "S001"), ("1002", "S002")]
+    assert shares(propose()) == {"S001": (10, 3, 0), "S002": (10, 3, 0)}
+
+
 def test_the_demo_company_is_told_what_the_proposal_is_about(shops: Company, db: Database, propose: Propose) -> None:
     shops.location("S001")
     shops.location("S002")

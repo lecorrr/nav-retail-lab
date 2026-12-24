@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
 	jobs backup maintain drill restore deadlocks sql lint test check reset \
-	release app app-test count bc-build bc-up bc-test bc-down
+	release app app-test count bc-build bc-up bc-test bc-down transfer
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -17,6 +17,8 @@ export BC_API_PORT := $(or $(BC_API_PORT),7052)
 export BC_CLIENT_PORT := $(or $(BC_CLIENT_PORT),7085)
 export BC_WEBCLIENT_PORT := $(or $(BC_WEBCLIENT_PORT),8080)
 export BC_SUBNET := $(or $(BC_SUBNET),198.18.66.16/28)
+export BC_API := http://127.0.0.1:$(BC_API_PORT)/BC/api
+export BC_ODATA := http://127.0.0.1:$(BC_ODATA_PORT)/BC/ODataV4
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages and pytest
 # plugins ahead of the virtual environment's.
 unexport PYTHONPATH
@@ -78,13 +80,14 @@ help:
 	@echo "app        build the stocktaking app; needs the packages lazarus and tdsodbc"
 	@echo "count      count a store: make count, or make count ROLE=supervisor"
 	@echo "bc-up      start Business Central with the extension; downloads 3.5 GB the first time"
+	@echo "transfer   take the released proposals there, and bring the transfer orders back"
 	@echo "bc-down    stop Business Central; what was in it is gone, the downloads stay"
 	@echo "check      lint and test"
 	@echo "lint       format, lint and type checks"
 	@echo "test       the tests, in databases of their own"
 	@echo "app-test   the tests of the app; needs xvfb, openbox and xdotool as well"
 	@echo "bc-build   compile the extension"
-	@echo "bc-test    the tests of the extension, inside Business Central"
+	@echo "bc-test    the tests of the extension, inside Business Central and from outside"
 	@echo "reset      delete the database and create it empty"
 	@echo "down       stop SQL Server; the data stays"
 
@@ -183,7 +186,7 @@ lint:
 
 test: settings
 	$(call deploy,$(TEST_DB),$(TEST_ADMIN_DB))
-	uv run pytest --ignore=tests/test_stocktaking_app.py
+	uv run pytest --ignore=tests/test_stocktaking_app.py --ignore=tests/test_business_central.py
 
 app:
 	lazbuild --quiet --quiet stocktaking/stocktaking.lpi
@@ -210,9 +213,14 @@ bc-up: settings
 
 bc-test: settings
 	business-central/bc.sh test
+	$(call deploy,$(TEST_DB),$(TEST_ADMIN_DB))
+	uv run pytest tests/test_business_central.py
 
 bc-down: settings
 	business-central/bc.sh down
+
+transfer: settings
+	uv run python business-central/tools/lab_transfer.py
 
 check: lint test
 
