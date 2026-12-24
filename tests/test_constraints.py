@@ -57,16 +57,18 @@ GOOD: dict[str, dict[str, Value]] = {
 }
 # What each constraint is there for: the table, and the fields that make a good row a bad one.
 BAD: dict[str, tuple[str, dict[str, Value]]] = {
-    "CK_Proposal_Status": ("repl.Proposal", {"Status": "Lost"}),
+    "CK_Proposal_Status": ("repl.Proposal", {"Status": "Lost", "ReleasedAt": NOW, "ReleasedBy": "sa"}),
     "CK_Proposal_HistoryDays": ("repl.Proposal", {"HistoryDays": 6}),
     "CK_Proposal_LeadTimeDays": ("repl.Proposal", {"LeadTimeDays": -1}),
     "CK_Proposal_ReviewDays": ("repl.Proposal", {"ReviewDays": 0}),
     "CK_Proposal_SafetyDays": ("repl.Proposal", {"SafetyDays": 61}),
+    "CK_Proposal_Released": ("repl.Proposal", {"Status": "Released"}),
     "UX_Proposal_OneDraftADay": ("repl.Proposal", {}),
     "FK_ProposalLine_Proposal": ("repl.ProposalLine", {"ProposalId": 0}),
     "CK_ProposalLine_PackSize": ("repl.ProposalLine", {"PackSize": -1}),
     "CK_ProposalLine_NeededQty": ("repl.ProposalLine", {"NeededQty": 0, "AllocatedQty": 0}),
     "CK_ProposalLine_AllocatedQty": ("repl.ProposalLine", {"AllocatedQty": 6}),
+    "CK_ProposalLine_TransferOrderNo": ("repl.ProposalLine", {"TransferOrderNo": ""}),
     "CK_StockCount_Status": ("cnt.StockCount", {"Status": "Lost", "EndedAt": NOW, "EndedBy": "Ірина"}),
     "CK_StockCount_StartedBy": ("cnt.StockCount", {"LocationCode": "S002", "StartedBy": ""}),
     "CK_StockCount_Ended": ("cnt.StockCount", {"Status": "Closed"}),

@@ -8,8 +8,9 @@
 --             more than the warehouse has left ends the queue for its item. That is exact while the
 --             stores share one pack size, and leaves a remainder behind if they do not.
 --
--- The proposal only advises. Navision's own code creates the transfer orders from it. Run it for a day
--- that is over: an entry posted while it works could be in one figure and missing from another.
+-- The proposal only advises. Navision's own code creates the transfer orders from it, once a planner has released it
+-- (R__16_repl_orders.sql). Run it for a day that is over: an entry posted while it works could be in one figure and
+-- missing from another.
 CREATE OR ALTER PROCEDURE repl.CreateProposal
     @AsOfDate      date,           -- counts everything posted up to the end of this day
     @HistoryDays   int = 56,
@@ -176,16 +177,25 @@ BEGIN
             FROM Closing
             GROUP BY LocationCode, ItemNo, VariantCode
         ),
+        -- Goods on their way: transfer orders, and released proposals whose orders do not exist yet.
         Incoming AS
         (
-            SELECT
-                [Transfer-to Code] AS LocationCode,
-                [Item No_] AS ItemNo,
-                [Variant Code] AS VariantCode,
-                SUM([Outstanding Qty_ (Base)] + [Qty_ in Transit (Base)]) AS Quantity
-            FROM nav.[Transfer Line]
-            WHERE [Derived From Line No_] = 0
-            GROUP BY [Transfer-to Code], [Item No_], [Variant Code]
+            SELECT LocationCode, ItemNo, VariantCode, SUM(Quantity) AS Quantity
+            FROM
+                (
+                    SELECT
+                        [Transfer-to Code] AS LocationCode,
+                        [Item No_] AS ItemNo,
+                        [Variant Code] AS VariantCode,
+                        [Outstanding Qty_ (Base)] + [Qty_ in Transit (Base)] AS Quantity
+                    FROM nav.[Transfer Line]
+                    WHERE [Derived From Line No_] = 0
+                    UNION ALL
+                    SELECT l.LocationCode, l.ItemNo, l.VariantCode, l.AllocatedQty
+                    FROM repl.ProposalLine AS l
+                    INNER JOIN repl.Proposal AS p ON p.ProposalId = l.ProposalId AND p.Status = 'Released'
+                ) AS o
+            GROUP BY LocationCode, ItemNo, VariantCode
         )
         INSERT INTO #Need
         (
@@ -248,9 +258,28 @@ BEGIN
         VALUES (@AsOfDate, @HistoryDays, @LeadTimeDays, @ReviewDays, @SafetyDays);
         SET @ProposalId = SCOPE_IDENTITY();
 
-        -- What the warehouse can give: its stock less what is promised to transfer orders already and
-        -- less the safety stock it keeps for itself.
-        WITH Available AS
+        -- What the warehouse can give: its stock less what is promised already, to transfer orders and to released
+        -- proposals, and less the safety stock it keeps for itself.
+        WITH Promised AS
+        (
+            SELECT SourceCode, ItemNo, VariantCode, SUM(Quantity) AS Quantity
+            FROM
+                (
+                    SELECT
+                        [Transfer-from Code] AS SourceCode,
+                        [Item No_] AS ItemNo,
+                        [Variant Code] AS VariantCode,
+                        [Outstanding Qty_ (Base)] AS Quantity
+                    FROM nav.[Transfer Line]
+                    WHERE [Derived From Line No_] = 0
+                    UNION ALL
+                    SELECT l.SourceCode, l.ItemNo, l.VariantCode, l.AllocatedQty
+                    FROM repl.ProposalLine AS l
+                    INNER JOIN repl.Proposal AS p ON p.ProposalId = l.ProposalId AND p.Status = 'Released'
+                ) AS o
+            GROUP BY SourceCode, ItemNo, VariantCode
+        ),
+        Available AS
         (
             SELECT
                 s.LocationCode AS SourceCode,
@@ -258,16 +287,8 @@ BEGIN
                 s.VariantCode,
                 s.Quantity - COALESCE(o.Quantity, 0) - COALESCE(k.[Safety Stock Quantity], 0) AS Quantity
             FROM #Stock AS s
-            LEFT JOIN
-                (
-                    SELECT [Transfer-from Code], [Item No_], [Variant Code], SUM([Outstanding Qty_ (Base)]) AS Quantity
-                    FROM nav.[Transfer Line]
-                    WHERE [Derived From Line No_] = 0
-                    GROUP BY [Transfer-from Code], [Item No_], [Variant Code]
-                ) AS o
-                ON o.[Transfer-from Code] = s.LocationCode
-                AND o.[Item No_] = s.ItemNo
-                AND o.[Variant Code] = s.VariantCode
+            LEFT JOIN Promised AS o
+                ON o.SourceCode = s.LocationCode AND o.ItemNo = s.ItemNo AND o.VariantCode = s.VariantCode
             LEFT JOIN nav.[Stockkeeping Unit] AS k
                 ON k.[Location Code] = s.LocationCode AND k.[Item No_] = s.ItemNo AND k.[Variant Code] = s.VariantCode
         ),

@@ -1,6 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
-	jobs backup maintain drill restore deadlocks sql lint test check reset
+	jobs backup maintain drill restore deadlocks sql lint test check reset \
+	release
 
 -include .env
 PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -28,8 +29,8 @@ LOGIN = sa
 export SQLCMDPASSWORD = $(MSSQL_SA_PASSWORD)
 stock turnover sheet card best: LOGIN = nav_reports
 stock turnover sheet card best: SQLCMDPASSWORD = $(NAV_REPORTS_PASSWORD)
-proposal: LOGIN = nav_planner
-proposal: SQLCMDPASSWORD = $(NAV_PLANNER_PASSWORD)
+proposal release: LOGIN = nav_planner
+proposal release: SQLCMDPASSWORD = $(NAV_PLANNER_PASSWORD)
 verify slow jobs backup maintain drill deadlocks: LOGIN = nav_operator
 verify slow jobs backup maintain drill deadlocks: SQLCMDPASSWORD = $(NAV_OPERATOR_PASSWORD)
 
@@ -54,6 +55,7 @@ help:
 	@echo "card       every movement of an item: make card ITEM=100001 STORE=S001"
 	@echo "best       what sold best in each store: make best FROM=2026-12-01 TO=2026-12-20"
 	@echo "proposal   what the stores need as of a day: make proposal DATE=2026-12-20"
+	@echo "release    release the newest proposal, so that its goods count as on their way"
 	@echo "compare    old-style reports against the new ones: rows, time and reads"
 	@echo "slow       the statements that took the most time in the last seven days"
 	@echo "jobs       the scheduled jobs: last run, next run, errors"
@@ -124,6 +126,10 @@ best:
 
 proposal:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC repl.CreateProposal @AsOfDate = '$(DATE)'"
+
+# The newest draft. Its goods count as promised from here on.
+release:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC repl.ReleaseProposal"
 
 compare:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC old.CompareReports @Report = $(if $(REPORT),N'$(REPORT)',NULL), @FailOnDifference = 1"
