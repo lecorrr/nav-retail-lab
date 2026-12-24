@@ -11,6 +11,8 @@ table 50100 "Repl. Proposal Header"
     Caption = 'Replenishment Proposal';
     DataClassification = CustomerContent;
     DataCaptionFields = "No.";
+    LookupPageId = "Repl. Proposals";
+    DrillDownPageId = "Repl. Proposals";
 
     fields
     {

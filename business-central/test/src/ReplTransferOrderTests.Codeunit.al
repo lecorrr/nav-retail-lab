@@ -21,6 +21,7 @@ codeunit 50131 "Repl. Transfer Order Tests"
         LibraryWarehouse: Codeunit "Library - Warehouse";
         ReplTestLibrary: Codeunit "Repl. Test Library";
         ReplCreateTransferOrders: Codeunit "Repl. Create Transfer Orders";
+        OrderNoShown: Code[20];
 
     [Test]
     procedure EachStoreGetsOneOrder()
@@ -275,6 +276,35 @@ codeunit 50131 "Repl. Transfer Order Tests"
         Assert.ExpectedError('Status must be equal to ''Open''');
         asserterror ReplTestLibrary.AddLine(ProposalNo, 'FROM', 'TO', 'ITEM', 1);
         Assert.ExpectedError('Status must be equal to ''Open''');
+    end;
+
+    [Test]
+    [HandlerFunctions('CountTransferOrders')]
+    procedure ThePageCreatesTheOrdersAndShowsThem()
+    var
+        ReplProposal: TestPage "Repl. Proposal";
+        ProposalNo: Integer;
+    begin
+        // [GIVEN] A planner with a proposal on the screen
+        ProposalNo := CreateGoodProposal();
+        ReplProposal.OpenView();
+        ReplProposal.GoToKey(ProposalNo);
+        Assert.IsTrue(ReplProposal.CreateTransferOrders.Enabled(), 'The orders cannot be created.');
+
+        // [WHEN] The planner has the orders created
+        ReplProposal.CreateTransferOrders.Invoke();
+
+        // [THEN] The list of orders opens (see the handler), and the button is off
+        Assert.IsFalse(ReplProposal.CreateTransferOrders.Enabled(), 'The orders can be created again.');
+        ReplProposal.Lines."Transfer Order No.".AssertEquals(OrderNoShown);
+    end;
+
+    [PageHandler]
+    procedure CountTransferOrders(var TransferOrders: TestPage "Transfer Orders")
+    begin
+        Assert.IsTrue(TransferOrders.First(), 'The list is empty.');
+        OrderNoShown := CopyStr(TransferOrders."No.".Value(), 1, MaxStrLen(OrderNoShown));
+        Assert.IsFalse(TransferOrders.Next(), 'The list has other orders too.');
     end;
 
     local procedure CreateGoodProposal(): Integer

@@ -21,5 +21,8 @@ permissionset 50101 "Repl. Plan"
         tabledata "Item Variant" = R,
         tabledata Location = R,
         tabledata "Transfer Route" = R,
-        codeunit "Repl. Create Transfer Orders" = X;
+        codeunit "Repl. Create Transfer Orders" = X,
+        page "Repl. Proposals" = X,
+        page "Repl. Proposal" = X,
+        page "Repl. Proposal Subform" = X;
 }
