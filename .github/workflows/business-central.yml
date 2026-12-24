@@ -1,0 +1,53 @@
+name: Business Central
+
+# Apart from the rest, because it downloads 3.5 GB from Microsoft, and only when something it depends on has changed.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/business-central.yml
+      - business-central/**
+      - db/**
+      - tests/conftest.py
+      - tests/test_business_central.py
+      - compose.yaml
+      - Makefile
+      - uv.lock
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: business-central-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  extension:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make env
+      - run: make bc-up
+      - run: make bc-test
+      - name: Take a proposal for ten stores there and back
+        run: |
+          make up
+          make load SCALE=small
+          make proposal
+          make release
+          make transfer
+          make verify
+      - name: Business Central's log
+        if: failure()
+        run: docker logs --tail 200 navlab-bc-bc-1
