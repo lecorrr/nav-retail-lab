@@ -68,7 +68,7 @@ help:
 	@echo "check      lint and test"
 	@echo "lint       format, lint and type checks"
 	@echo "test       the tests, in databases of their own"
-	@echo "app-test   the tests of the stocktaking app; needs the package lazarus"
+	@echo "app-test   the tests of the stocktaking app; needs the packages lazarus and tdsodbc"
 	@echo "reset      delete the database and create it empty"
 	@echo "down       stop SQL Server; the data stays"
 
@@ -167,11 +167,13 @@ lint:
 
 test: settings
 	$(call deploy,$(TEST_DB),$(TEST_ADMIN_DB))
-	uv run pytest
+	uv run pytest --ignore=tests/test_stocktaking_app.py
 
-app-test:
+app-test: settings
 	lazbuild --quiet --quiet stocktaking/tests/stocktakingtests.lpi
 	stocktaking/build/stocktakingtests --all --format=plain
+	$(call deploy,$(TEST_DB),$(TEST_ADMIN_DB))
+	uv run pytest tests/test_stocktaking_app.py
 
 check: lint test
 
