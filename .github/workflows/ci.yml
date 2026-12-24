@@ -72,3 +72,26 @@ jobs:
       - name: Server log
         if: failure()
         run: docker compose logs --tail 200 sql
+
+  app:
+    # The version of Ubuntu that has Lazarus 4.4 in its packages.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Install Lazarus, and a screen that nobody sees
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q lazarus tdsodbc xvfb openbox xdotool
+      - run: make env
+      - run: make app-test
+      - name: Server log
+        if: failure()
+        run: docker compose logs --tail 200 sql

@@ -71,7 +71,7 @@ help:
 	@echo "check      lint and test"
 	@echo "lint       format, lint and type checks"
 	@echo "test       the tests, in databases of their own"
-	@echo "app-test   the tests of the stocktaking app; needs the packages lazarus and tdsodbc"
+	@echo "app-test   the tests of the app; needs xvfb, openbox and xdotool as well"
 	@echo "reset      delete the database and create it empty"
 	@echo "down       stop SQL Server; the data stays"
 
