@@ -15,6 +15,28 @@ RETURN
 );
 GO
 
+-- The bar code of an item: 20 for use inside the company, zeros, the item's six digits, and a digit that checks the
+-- other twelve (EAN-13).
+CREATE OR ALTER FUNCTION sim.BarCode
+(
+    @ItemNo  nvarchar(20)
+)
+RETURNS TABLE
+AS
+RETURN
+(
+    SELECT CONCAT(N'200000', @ItemNo, (10 - SUM(d.Digit * d.Weight) % 10) % 10) AS BarCode
+    FROM
+        (
+            SELECT
+                CAST(SUBSTRING(CONCAT(N'200000', @ItemNo), N, 1) AS int) AS Digit,
+                IIF(N % 2 = 0, 3, 1) AS Weight
+            FROM util.Number
+            WHERE N <= 12
+        ) AS d
+);
+GO
+
 -- Units asked for when @Mean are asked for on average: the Poisson distribution, inverted at @U.
 -- Above a mean of 2 a rounded logistic curve with the same mean and spread is close enough.
 CREATE OR ALTER FUNCTION sim.Units

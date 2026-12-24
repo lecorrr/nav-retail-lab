@@ -40,6 +40,19 @@ def test_the_log_is_kept_again_after_the_load(tiny: Database) -> None:
     assert tiny.value("SELECT recovery_model_desc FROM sys.databases WHERE database_id = DB_ID()") == "FULL"
 
 
+def test_every_item_has_a_bar_code_with_a_correct_check_digit(tiny: Database) -> None:
+    codes = tiny.rows(
+        "SELECT i.[No_] AS item, x.[Cross-Reference No_] AS code FROM nav.[Item] AS i"
+        " LEFT JOIN nav.[Item Cross Reference] AS x ON x.[Item No_] = i.[No_] AND x.[Cross-Reference Type] = 3"
+    )
+    assert len(codes) == 60
+    for row in codes:
+        digits = [int(digit) for digit in row["code"]]
+        assert row["code"].startswith(f"200000{row['item']}")
+        assert len(digits) == 13
+        assert (sum(digits[::2]) + 3 * sum(digits[1::2])) % 10 == 0
+
+
 def test_trade_fills_every_week_up_to_the_last_day(tiny: Database) -> None:
     [row] = tiny.rows(
         "SELECT MIN([Posting Date]) AS first, MAX([Posting Date]) AS last,"

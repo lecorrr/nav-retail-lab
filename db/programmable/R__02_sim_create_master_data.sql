@@ -104,6 +104,15 @@ BEGIN
     FROM sim.WarehouseItem AS w
     INNER JOIN sim.Category AS c ON c.Code = w.CategoryCode;
 
+    INSERT INTO nav.[Item Cross Reference]
+    (
+        [Item No_], [Variant Code], [Unit of Measure], [Cross-Reference Type], [Cross-Reference Type No_],
+        [Cross-Reference No_], [Description], [Discontinue Bar Code]
+    )
+    SELECT i.[No_], N'', i.[Base Unit of Measure], 3, N'', b.BarCode, N'', 0
+    FROM nav.[Item] AS i
+    CROSS APPLY sim.BarCode(i.[No_]) AS b;
+
     -- A store carries its share of the range, popular items more often than the rest.
     WITH Ranked AS
     (

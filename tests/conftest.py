@@ -39,6 +39,7 @@ TABLES = (
     "nav.[Transfer Line]",
     "nav.[Transfer Header]",
     "nav.[Stockkeeping Unit]",
+    "nav.[Item Cross Reference]",
     "nav.[Item]",
     "nav.[Item Category]",
     "nav.[Vendor]",

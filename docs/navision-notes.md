@@ -66,3 +66,11 @@ ships, out of transit and into the store when it arrives.
 
 Neither has foreign keys. An item can be gone while its entries remain, so reports join it with an outer
 join.
+
+## Bar codes
+
+`Item Cross Reference` keeps them as rows of type 3, with the code in `[Cross-Reference No_]`. An item can have several,
+and nothing keeps two items from having the same one. Business Central calls the table `Item Reference` today.
+
+Codes that begin with 20 to 29 are free for use inside a company. The lab's begin with 20, so that none belongs to a
+real product.
