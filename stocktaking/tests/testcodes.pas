@@ -1,4 +1,4 @@
-{ Bar codes, and what people type. }
+{ Bar codes, the item list, and what people type. }
 unit TestCodes;
 
 {$mode objfpc}{$H+}
@@ -17,6 +17,16 @@ type
     procedure ZerosInFrontMakeNoDifference;
   end;
 
+  TCatalogueTests = class(TTestCase)
+  published
+    procedure AnItemIsFoundByItsCodeAndByItsNumber;
+    procedure AMisreadCodeIsNotAnUnknownOne;
+    procedure ACodeOfTwoItemsIsNotGuessed;
+    procedure VariantsHaveCodesOfTheirOwn;
+    procedure TheAmericanCodeIsFoundWithAndWithoutItsZero;
+    procedure SixThousandItemsAreListedInNoTime;
+  end;
+
   TEntryTests = class(TTestCase)
   private
     procedure Expect(const Text: string; Quantity: Integer; const Code: string);
@@ -30,7 +40,7 @@ type
 implementation
 
 uses
-  SysUtils, testregistry, BarCodes, ScanEntry;
+  SysUtils, testregistry, Counts, BarCodes, Catalogue, ScanEntry, TestItems;
 
 const
   { EAN-13 twice, EAN-8, UPC-A, GTIN-14, and one of this lab's own. }
@@ -75,6 +85,117 @@ procedure TBarCodeTests.ZerosInFrontMakeNoDifference;
 begin
   AssertEquals(CanonicalBarCode('036000291452'), CanonicalBarCode('0036000291452'));
   AssertEquals('', CanonicalBarCode('0000'));
+end;
+
+procedure CheckFound(Test: TTestCase; List: TCatalogue; const Code, ItemNo, VariantCode: string);
+var
+  Item: TItem;
+begin
+  Test.AssertTrue(Code, List.Find(Code, Item) = frFound);
+  Test.AssertEquals(Code, ItemNo + '/' + VariantCode, Item.ItemNo + '/' + Item.VariantCode);
+end;
+
+procedure CheckNotFound(Test: TTestCase; List: TCatalogue; const Code: string; Expected: TFindResult);
+var
+  Item: TItem;
+begin
+  Test.AssertEquals(Code, Ord(Expected), Ord(List.Find(Code, Item)));
+end;
+
+procedure TCatalogueTests.AnItemIsFoundByItsCodeAndByItsNumber;
+var
+  List: TCatalogue;
+begin
+  List := TCatalogue.Create([MakeBarCoded('100001', '2000001000014'), MakeBarCoded('100001', '96385074'),
+    MakeBarCoded('AB-7', '')]);
+  try
+    CheckFound(Self, List, '2000001000014', '100001', '');
+    CheckFound(Self, List, '96385074', '100001', '');
+    CheckFound(Self, List, '100001', '100001', '');
+    CheckFound(Self, List, 'ab-7', 'AB-7', '');
+    AssertEquals(2, List.Count);
+    AssertEquals('Іграшки 100001', List.Describe('100001'));
+    AssertEquals('', List.Describe('999999'));
+  finally
+    List.Free;
+  end;
+end;
+
+procedure TCatalogueTests.AMisreadCodeIsNotAnUnknownOne;
+var
+  List: TCatalogue;
+begin
+  List := TCatalogue.Create([MakeBarCoded('100001', '2000001000014')]);
+  try
+    CheckNotFound(Self, List, '2000001000015', frMisread);
+    CheckNotFound(Self, List, '4006381333931', frUnknown);
+    CheckNotFound(Self, List, '100002', frUnknown);
+    CheckNotFound(Self, List, '', frUnknown);
+  finally
+    List.Free;
+  end;
+end;
+
+procedure TCatalogueTests.ACodeOfTwoItemsIsNotGuessed;
+var
+  List: TCatalogue;
+begin
+  List := TCatalogue.Create([MakeBarCoded('100001', '96385074'), MakeBarCoded('100002', '96385074'),
+    MakeBarCoded('100003', '96385074')]);
+  try
+    CheckNotFound(Self, List, '96385074', frAmbiguous);
+    CheckFound(Self, List, '100002', '100002', '');
+  finally
+    List.Free;
+  end;
+end;
+
+procedure TCatalogueTests.VariantsHaveCodesOfTheirOwn;
+var
+  List: TCatalogue;
+begin
+  List := TCatalogue.Create([MakeBarCoded('200001', '2000001000014', '104'),
+    MakeBarCoded('200001', '2000001000021', '110')]);
+  try
+    CheckFound(Self, List, '2000001000014', '200001', '104');
+    CheckFound(Self, List, '2000001000021', '200001', '110');
+    CheckFound(Self, List, '200001', '200001', '');
+  finally
+    List.Free;
+  end;
+end;
+
+procedure TCatalogueTests.TheAmericanCodeIsFoundWithAndWithoutItsZero;
+var
+  List: TCatalogue;
+begin
+  List := TCatalogue.Create([MakeBarCoded('100001', '036000291452')]);
+  try
+    CheckFound(Self, List, '036000291452', '100001', '');
+    CheckFound(Self, List, '0036000291452', '100001', '');
+  finally
+    List.Free;
+  end;
+end;
+
+procedure TCatalogueTests.SixThousandItemsAreListedInNoTime;
+var
+  Items: TBarCodedItems;
+  List: TCatalogue;
+  Index: Integer;
+  Started: QWord;
+begin
+  SetLength(Items, 6000);
+  for Index := 0 to High(Items) do
+    Items[Index] := MakeBarCoded(IntToStr(100001 + Index), IntToStr(4000000 - Index));
+  Started := GetTickCount64;
+  List := TCatalogue.Create(Items);
+  try
+    AssertTrue('took too long', GetTickCount64 - Started < 1000);
+    CheckFound(Self, List, '3994001', '106000', '');
+  finally
+    List.Free;
+  end;
 end;
 
 procedure TEntryTests.Expect(const Text: string; Quantity: Integer; const Code: string);
@@ -131,5 +252,5 @@ begin
 end;
 
 initialization
-  RegisterTests([TBarCodeTests, TEntryTests]);
+  RegisterTests([TBarCodeTests, TCatalogueTests, TEntryTests]);
 end.
