@@ -1,10 +1,13 @@
-"""Every constraint of the schema `repl` turns away what it is there for."""
+"""Every constraint of the schemas `repl` and `cnt` turns away what it is there for."""
 
 from __future__ import annotations
 
 import pymssql
 import pytest
 from conftest import Database, Value
+
+NOW = "2026-06-30T18:00:00"
+SCAN_ID = "6f1c0000-0000-4000-8000-000000000001"
 
 # A row that every constraint lets in.
 GOOD: dict[str, dict[str, Value]] = {
@@ -30,6 +33,27 @@ GOOD: dict[str, dict[str, Value]] = {
         "NeededQty": 5,
         "AllocatedQty": 5,
     },
+    "cnt.StockCount": {"LocationCode": "S001", "StartedBy": "Ірина"},
+    "cnt.Scan": {
+        "ScanId": SCAN_ID,
+        "ItemNo": "1001",
+        "VariantCode": "",
+        "Quantity": 1,
+        "Shelf": "",
+        "CountedBy": "Олена",
+        "ScannedAt": NOW,
+        "LedgerEntryNo": 0,
+        "RecountNo": 0,
+    },
+    "cnt.Recount": {"ItemNo": "1001", "VariantCode": "", "AskedBy": "Ірина"},
+    "cnt.StockCountLine": {
+        "ItemNo": "1001",
+        "VariantCode": "",
+        "BookQty": 1,
+        "CountedQty": 1,
+        "WasScanned": 1,
+        "UnitCost": 1,
+    },
 }
 # What each constraint is there for: the table, and the fields that make a good row a bad one.
 BAD: dict[str, tuple[str, dict[str, Value]]] = {
@@ -43,9 +67,27 @@ BAD: dict[str, tuple[str, dict[str, Value]]] = {
     "CK_ProposalLine_PackSize": ("repl.ProposalLine", {"PackSize": -1}),
     "CK_ProposalLine_NeededQty": ("repl.ProposalLine", {"NeededQty": 0, "AllocatedQty": 0}),
     "CK_ProposalLine_AllocatedQty": ("repl.ProposalLine", {"AllocatedQty": 6}),
+    "CK_StockCount_Status": ("cnt.StockCount", {"Status": "Lost", "EndedAt": NOW, "EndedBy": "Ірина"}),
+    "CK_StockCount_StartedBy": ("cnt.StockCount", {"LocationCode": "S002", "StartedBy": ""}),
+    "CK_StockCount_Ended": ("cnt.StockCount", {"Status": "Closed"}),
+    "UX_StockCount_OneOpenPerLocation": ("cnt.StockCount", {}),
+    "FK_Scan_StockCount": ("cnt.Scan", {"StockCountId": 0}),
+    "UX_Scan_ScanId": ("cnt.Scan", {}),
+    "CK_Scan_Quantity": ("cnt.Scan", {"Quantity": 10_000}),
+    "CK_Scan_CountedBy": ("cnt.Scan", {"CountedBy": ""}),
+    "CK_Scan_LedgerEntryNo": ("cnt.Scan", {"LedgerEntryNo": -1}),
+    "CK_Scan_RecountNo": ("cnt.Scan", {"RecountNo": -1}),
+    "FK_Recount_StockCount": ("cnt.Recount", {"StockCountId": 0}),
+    "CK_Recount_AskedBy": ("cnt.Recount", {"AskedBy": ""}),
+    "FK_StockCountLine_StockCount": ("cnt.StockCountLine", {"StockCountId": 0}),
+    "CK_StockCountLine_CountedQty": ("cnt.StockCountLine", {"CountedQty": -1}),
+    "CK_StockCountLine_WasScanned": ("cnt.StockCountLine", {"WasScanned": 0}),
 }
 PARENTS = {
     "repl.ProposalLine": ("repl.Proposal", "ProposalId"),
+    "cnt.Scan": ("cnt.StockCount", "StockCountId"),
+    "cnt.Recount": ("cnt.StockCount", "StockCountId"),
+    "cnt.StockCountLine": ("cnt.StockCount", "StockCountId"),
 }
 
 
@@ -72,15 +114,15 @@ def test_what_a_constraint_is_there_for_does_not_get_in(db: Database, constraint
 def test_no_constraint_is_forgotten_here(db: Database) -> None:
     rows = db.rows(
         """
-        SELECT name FROM sys.check_constraints WHERE SCHEMA_NAME(schema_id) = 'repl'
+        SELECT name FROM sys.check_constraints WHERE SCHEMA_NAME(schema_id) IN ('repl', 'cnt')
         UNION ALL
-        SELECT name FROM sys.foreign_keys WHERE SCHEMA_NAME(schema_id) = 'repl'
+        SELECT name FROM sys.foreign_keys WHERE SCHEMA_NAME(schema_id) IN ('repl', 'cnt')
         UNION ALL
         SELECT i.name
         FROM sys.indexes AS i
         INNER JOIN sys.tables AS t ON t.object_id = i.object_id
         WHERE
-            SCHEMA_NAME(t.schema_id) = 'repl'
+            SCHEMA_NAME(t.schema_id) IN ('repl', 'cnt')
             AND i.is_unique = 1 AND i.is_primary_key = 0
         """
     )

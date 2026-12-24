@@ -28,6 +28,10 @@ type Propose = Callable[..., dict[str, Row]]
 
 # Child tables first, so foreign keys never stand in the way.
 TABLES = (
+    "cnt.StockCountLine",
+    "cnt.Recount",
+    "cnt.Scan",
+    "cnt.StockCount",
     "repl.ProposalLine",
     "repl.Proposal",
     "sim.JournalLine",
