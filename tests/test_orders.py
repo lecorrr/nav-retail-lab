@@ -1,7 +1,8 @@
-"""A proposal that a planner releases."""
+"""A proposal on its way to transfer orders: released, sent, ordered."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pymssql
@@ -24,6 +25,20 @@ def statuses(db: Database) -> list[str]:
 
 def release(db: Database) -> int:
     return int(db.value("EXEC repl.ReleaseProposal"))
+
+
+def export(db: Database, proposal: int) -> dict[str, Any]:
+    document: dict[str, Any] = json.loads(db.value("EXEC repl.ExportProposal %d", proposal))
+    return document
+
+
+def order(db: Database, proposal: int, **numbers: str) -> None:
+    """What comes back from Business Central: the number of the order for each store."""
+    lines = [
+        {"transferToCode": store, "itemNo": "1001", "variantCode": "", "transferOrderNo": number}
+        for store, number in numbers.items()
+    ]
+    db.run("EXEC repl.RecordTransferOrders %d, %s", proposal, json.dumps(lines))
 
 
 def test_the_newest_draft_is_released(shops: Company, db: Database, propose: Propose) -> None:
@@ -90,3 +105,88 @@ def test_goods_of_a_cancelled_release_can_be_given_again(shops: Company, db: Dat
     propose()
     db.run("EXEC repl.CancelProposal %d", release(db))
     assert shares(propose()) == {"S001": (0, 13, 10), "S002": (0, 13, 10)}
+
+
+def test_the_proposal_is_sent_with_the_lines_that_got_goods(shops: Company, db: Database, propose: Propose) -> None:
+    shops.item("1002")
+    shops.sku("S001", item="1002", safety=3)
+    propose()
+    proposal = release(db)
+    assert export(db, proposal) == {
+        "proposalNo": proposal,
+        "asOfDate": "2026-06-30",
+        "proposalLines": [
+            {
+                "lineNo": number,
+                "transferFromCode": "CENTRAL",
+                "transferToCode": store,
+                "itemNo": "1001",
+                "variantCode": "",
+                "quantity": 10.0,
+            }
+            for number, store in [(1, "S001"), (2, "S002")]
+        ],
+    }
+
+
+def test_a_long_proposal_is_sent_in_one_piece(company: Company, db: Database, propose: Propose) -> None:
+    for number in range(100):
+        company.item(f"2{number:03}")
+        company.sku("S001", item=f"2{number:03}", safety=1)
+        company.post("CENTRAL", 1, AS_OF, item=f"2{number:03}")
+    propose()
+    assert len(export(db, release(db))["proposalLines"]) == 100
+
+
+def test_released_proposals_wait_in_a_list(shops: Company, db: Database, propose: Propose) -> None:
+    assert db.rows("EXEC repl.ListReleasedProposals") == []
+    propose()
+    assert db.rows("EXEC repl.ListReleasedProposals") == []
+    first = release(db)
+    propose()
+    shops.post("CENTRAL", 20, AS_OF)
+    propose()
+    second = release(db)
+    waiting = db.rows("EXEC repl.ListReleasedProposals")
+    assert [(row["ProposalId"], row["AsOfDate"]) for row in waiting] == [(first, AS_OF), (second, AS_OF)]
+    order(db, first, S001="1001", S002="1002")
+    assert [row["ProposalId"] for row in db.rows("EXEC repl.ListReleasedProposals")] == [second]
+
+
+def test_only_a_released_proposal_is_sent(shops: Company, db: Database, propose: Propose) -> None:
+    propose()
+    draft = db.value("SELECT ProposalId FROM repl.Proposal")
+    with pytest.raises(pymssql.Error, match="Only a released proposal"):
+        export(db, draft)
+    release(db)
+    order(db, draft, S001="1001", S002="1002")
+    with pytest.raises(pymssql.Error, match="Only a released proposal"):
+        export(db, draft)
+
+
+def test_the_order_numbers_are_kept_with_the_lines(shops: Company, db: Database, propose: Propose) -> None:
+    propose()
+    order(db, release(db), S001="1001", S002="1002")
+    assert statuses(db) == ["Ordered"]
+    lines = db.rows("SELECT LocationCode, TransferOrderNo FROM repl.ProposalLine")
+    assert {line["LocationCode"]: line["TransferOrderNo"] for line in lines} == {"S001": "1001", "S002": "1002"}
+
+
+@pytest.mark.parametrize("numbers", [{"S001": "1001"}, {"S001": "1001", "S002": ""}, {"S001": "1001", "S003": "1003"}])
+def test_every_line_needs_an_order(shops: Company, db: Database, propose: Propose, numbers: dict[str, str]) -> None:
+    propose()
+    proposal = release(db)
+    with pytest.raises(pymssql.Error, match="have no transfer order"):
+        order(db, proposal, **numbers)
+    assert statuses(db) == ["Released"]
+    assert db.value("SELECT COUNT(TransferOrderNo) FROM repl.ProposalLine") == 0
+
+
+def test_orders_are_recorded_once(shops: Company, db: Database, propose: Propose) -> None:
+    propose()
+    proposal = release(db)
+    order(db, proposal, S001="1001", S002="1002")
+    with pytest.raises(pymssql.Error, match="not waiting for its transfer orders"):
+        order(db, proposal, S001="1003", S002="1004")
+    with pytest.raises(pymssql.Error, match="Only a draft or a released proposal"):
+        db.run("EXEC repl.CancelProposal %d", proposal)

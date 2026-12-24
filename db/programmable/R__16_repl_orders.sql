@@ -1,4 +1,5 @@
--- A planner releases a draft. From then on repl.CreateProposal counts its goods as promised and on their way, so that
+-- From a draft to transfer orders: a planner releases it, Navision's side creates the orders, and their numbers come
+-- back. Between the two, repl.CreateProposal counts a released proposal's goods as promised and on their way, so that
 -- the next proposal does not ask for them again.
 
 -- @ProposalId is the newest draft unless told otherwise.
@@ -67,5 +68,118 @@ BEGIN
     BEGIN;
         THROW 51007, 'Only a draft or a released proposal can be cancelled. Orders are cancelled in Navision.', 1;
     END;
+END;
+GO
+
+-- The proposals that wait for their orders, oldest first.
+CREATE OR ALTER PROCEDURE repl.ListReleasedProposals
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT ProposalId, AsOfDate, ReleasedAt, ReleasedBy
+    FROM repl.Proposal
+    WHERE Status = 'Released'
+    ORDER BY ReleasedAt, ProposalId;
+END;
+GO
+
+-- A released proposal as one JSON document, in the form that the extension in business-central/app/ takes.
+CREATE OR ALTER PROCEDURE repl.ExportProposal
+    @ProposalId  int
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM repl.Proposal WHERE ProposalId = @ProposalId AND Status = 'Released')
+    BEGIN;
+        THROW 51008, 'Only a released proposal can be sent. This one is a draft, cancelled or ordered already.', 1;
+    END;
+
+    -- In a variable, because SQL Server cuts a long FOR JSON result into rows of 2,033 characters.
+    DECLARE @Document nvarchar(max) =
+        (
+            SELECT
+                p.ProposalId AS proposalNo,
+                p.AsOfDate AS asOfDate,
+                JSON_QUERY
+                (
+                    (
+                        SELECT
+                            ROW_NUMBER() OVER (ORDER BY l.LocationCode, l.ItemNo, l.VariantCode) AS [lineNo],
+                            l.SourceCode AS transferFromCode,
+                            l.LocationCode AS transferToCode,
+                            l.ItemNo AS itemNo,
+                            l.VariantCode AS variantCode,
+                            l.AllocatedQty AS quantity
+                        FROM repl.ProposalLine AS l
+                        WHERE l.ProposalId = p.ProposalId AND l.AllocatedQty > 0
+                        ORDER BY l.LocationCode, l.ItemNo, l.VariantCode
+                        FOR JSON PATH
+                    )
+                ) AS proposalLines
+            FROM repl.Proposal AS p
+            WHERE p.ProposalId = @ProposalId
+            FOR JSON PATH, WITHOUT_ARRAY_WRAPPER
+        );
+    SELECT @Document AS Document;
+END;
+GO
+
+-- Notes which transfer order each line went into. After that the orders themselves say what is on its way.
+--
+-- @Orders is JSON: [{"transferToCode": "S001", "itemNo": "100001", "variantCode": "", "transferOrderNo": "1001"}, ...]
+CREATE OR ALTER PROCEDURE repl.RecordTransferOrders
+    @ProposalId  int,
+    @Orders      nvarchar(max)
+AS
+BEGIN
+    SET NOCOUNT, XACT_ABORT ON;
+
+    IF @Orders IS NULL OR ISJSON(@Orders) = 0 OR LEFT(@Orders, 1) <> N'['
+    BEGIN;
+        THROW 51009, 'The orders have to be a JSON array.', 1;
+    END;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        UPDATE repl.Proposal SET Status = 'Ordered' WHERE ProposalId = @ProposalId AND Status = 'Released';
+        IF @@ROWCOUNT = 0
+        BEGIN;
+            THROW 51010, 'This proposal is not waiting for its transfer orders.', 1;
+        END;
+
+        UPDATE l
+        SET l.TransferOrderNo = o.TransferOrderNo
+        FROM repl.ProposalLine AS l
+        INNER JOIN OPENJSON(@Orders) WITH
+            (
+                LocationCode     nvarchar(10)  '$.transferToCode',
+                ItemNo           nvarchar(20)  '$.itemNo',
+                VariantCode      nvarchar(10)  '$.variantCode',
+                TransferOrderNo  nvarchar(20)  '$.transferOrderNo'
+            ) AS o
+            ON o.LocationCode = l.LocationCode AND o.ItemNo = l.ItemNo AND o.VariantCode = l.VariantCode
+        WHERE l.ProposalId = @ProposalId AND l.AllocatedQty > 0 AND o.TransferOrderNo <> N'';
+
+        -- All or nothing. A line without an order would be promised to a store and never sent.
+        IF EXISTS
+            (
+                SELECT 1
+                FROM repl.ProposalLine
+                WHERE ProposalId = @ProposalId AND AllocatedQty > 0 AND TransferOrderNo IS NULL
+            )
+        BEGIN;
+            THROW 51011, 'Some lines of the proposal have no transfer order.', 1;
+        END;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0
+            ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
 END;
 GO
