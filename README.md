@@ -2,16 +2,17 @@
 
 [![CI](https://github.com/lecorrr/nav-retail-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/lecorrr/nav-retail-lab/actions/workflows/ci.yml)
 
-A chain of 40 children's stores on a Navision-style SQL Server database, and the T-SQL a company like
-that needs around its ERP: what to send to which store, how fast the stock turns, and whether the
-ledgers are sound.
+A chain of 40 children's stores on a Navision-style SQL Server database, and what a company like that needs around its
+ERP: T-SQL that says what to send to which store, how fast the stock turns and whether the ledgers are sound, an app
+for counting a store, and an extension that creates the transfer orders in Business Central.
 
 [Українською](README.uk.md)
 
-There is no Navision server or client here, and the company is made up. What the code meets is what it
+The company is made up, and no Navision server stands in front of its tables. What the code meets is what it
 would meet in the real thing: tables with the company in their name, no NULLs, dates that begin in 1753,
 option numbers, running totals in indexed views and no foreign keys. Names, types and keys are those of
-Microsoft's base application. [docs/navision-notes.md](docs/navision-notes.md) explains them.
+Microsoft's base application. [docs/navision-notes.md](docs/navision-notes.md) explains them. The extension runs in a
+real Business Central, which has a demo company of its own beside the lab's database.
 
 ## What is in it
 
@@ -24,6 +25,29 @@ what is in stock and on the road, rounds up to whole packs, and shares out what 
   the stores in order would fill the first ones and leave the last ones empty.
 - Two calculations never run at once, a second one for the same day replaces the draft before it, and
   one that fails changes nothing.
+
+**Transfer orders**, `business-central/`. A planner releases the proposal, and an extension in AL creates a transfer
+order for each store.
+
+- `make transfer` can be stopped anywhere and started again, and nothing is ordered twice.
+- Every line is checked before the first order is written. A planner sees all problems at once.
+- Released goods count as on their way, so the next proposal does not ask for them again.
+
+[docs/business-central.md](docs/business-central.md) shows it, and says what a real company would have instead.
+
+**Stock counts**, `stocktaking/`. With this app, written in Object Pascal (Lazarus), several people count a store at
+once, each with a bar code scanner. Its windows are in Ukrainian.
+
+![The counting window](docs/images/counting.png)
+
+- Counting goes on when the connection is lost. Every scan is on the disk before the app shows it, and it is stored
+  once, however often it is sent.
+- Goods may move while people count. Every scan says up to which ledger entry the app knew, and an item that moved
+  later has to be counted again.
+- A supervisor sees the differences in pieces and in money, and closes the count. The result is a file for Navision's
+  physical inventory journal.
+
+[docs/stocktaking.md](docs/stocktaking.md) says how a count goes, and what happens when something goes wrong.
 
 **Reports.** `rpt.StockOnDate` shows stock and its cost at the end of any day. `rpt.StockTurnover` gives
 turns, days of stock and margin per category, from the average of every day and not of the two ends.
@@ -95,16 +119,36 @@ brings it back with its data. To connect with another client: user `sa`, the pas
 the server's certificate is self-signed. SQL Server runs as the free Developer edition, which is not for
 production, and starting the container accepts Microsoft's licence terms for it.
 
+The app and the extension come on top, and the rest works without them. The app takes `sudo apt install lazarus tdsodbc`
+on Ubuntu 26.04:
+
+```bash
+make app
+make count ROLE=supervisor
+```
+
+Business Central takes about 10 GB of disk and 3.5 GB of memory, and two minutes to start once it is downloaded:
+
+```bash
+make bc-up
+make release
+make transfer
+make bc-down
+```
+
 ## Checks
 
-`make check` runs sqlfluff, ruff and strict mypy, then the tests against a real SQL Server. CI does the
-same, then loads the `small` company, checks its ledgers, compares the old reports with the new ones and runs the
-scheduled jobs. At the end it deletes the volume with the data and brings the company back from the backup files alone.
+`make check` runs sqlfluff, ruff and strict mypy, then the tests against a real SQL Server. `make app-test` tests the
+app, and `make bc-test` the extension inside Business Central. CI runs all three, the last one when something that it
+depends on has changed. It also loads the `small` company, checks its ledgers, compares the old reports with the new
+ones and runs the scheduled jobs. At the end it deletes the volume with the data and brings the company back from the
+backup files alone.
 
 Every rule of the replenishment has a test of its own, and a property test looks for a chain that would make
 the warehouse give away more than it has. The reports are compared with ledgers worked out by hand, and with the
 old ones on random ledgers. Backups are restored to moments before and after each other, deadlocks are provoked, and
-every login tries what it must not do.
+every login tries what it must not do. The app is worked by keyboard while its connection is cut and its process
+killed, and the program that takes proposals to Business Central is stopped after each of its calls.
 
 ## Layout
 
@@ -113,8 +157,10 @@ db/setup/         creates the databases and the logins
 db/migrations/    tables, applied once and in order
 db/programmable/  procedures, functions and views, applied again when they change
 db/admin/         the same two for nav_admin: backups, restores, maintenance, jobs, deadlocks
+stocktaking/      the app for counting a store, in Object Pascal, with its unit tests
+business-central/ the extension in AL, its tests, and the program that takes proposals there
 tests/            pytest, with a small Navision company to fill by hand
-docs/             how Navision keeps its data, how the reports got faster, and how to look after the server
+docs/             guides: administration, counting, Business Central, tuning, and how Navision keeps its data
 ```
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the schemas, who may write where, and the decisions behind them.
@@ -126,12 +172,12 @@ docs/             how Navision keeps its data, how the reports got faster, and h
 | 0.1 | Navision tables, the simulated chain, replenishment, first reports, ledger checks |
 | 0.2 | Administration: backups and a point-in-time restore drill, maintenance jobs, deadlocks, logins |
 | 0.3 | Old-style procedures rewritten: same results proven, time and reads measured before and after |
-| 0.4 | A stocktaking app in Object Pascal (Lazarus) and an AL extension that turns a proposal into transfer orders |
-| 0.5 | Prices and discounts, reservation for web orders, releasing a proposal |
+| 0.4 | A stocktaking app in Object Pascal (Lazarus) and an AL extension that turns a released proposal into transfer orders |
+| 0.5 | Prices and discounts, reservation for web orders |
 | 0.6 | ABC and XYZ, margin, aged stock, stock value against the general ledger; Excel and a web page |
 | 0.7 | Accounting: exchange with BAS, tax invoices for M.E.Doc, store receipts |
 
 ## License
 
-MIT. Navision, Dynamics and SQL Server are Microsoft's trademarks; this project has no connection with
-Microsoft.
+MIT. Navision, Dynamics, Business Central and SQL Server are Microsoft's trademarks; this project has no connection
+with Microsoft.

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0 (2026-12-24)
+
+- `stocktaking/`: an app in Object Pascal with which several people count a store at once. Scans wait in a file while
+  the connection is gone, and each is stored once. A supervisor sees the differences in pieces and in money. `make app`
+  builds it and `make count` starts it. `docs/stocktaking.md` says how a count goes.
+- The schema `cnt` behind it notices goods that move while people count, and turns a closed count into lines for
+  Navision's physical inventory journal.
+- `make release` releases a proposal. Its goods count as on their way from then on.
+- `business-central/`: an extension in AL that turns a released proposal into transfer orders, one for each store.
+  `make bc-up` starts a Business Central for it, and `make transfer` takes the proposals there and brings the orders
+  back. `docs/business-central.md` has the details.
+- Items have bar codes. A company that is loaded already gets them with `make up`.
+- Two more logins, `nav_counter` and `nav_supervisor`. `make env` adds the new passwords to an `.env` from an older
+  version.
+- The lab's network has a small range of its own, because Docker runs out of the large ones it gives away. The first
+  `make up` replaces the old network and the container with SQL Server. The data stays.
+- `ARCHITECTURE.md` begins with what must never happen, and says what to do when a part fails.
+
 ## 0.3.0 (2026-12-24)
 
 - The reports have old-style namesakes in the schema `old`, with cursors, loops and a function for every row.

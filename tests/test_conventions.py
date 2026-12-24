@@ -2,15 +2,29 @@
 
 from __future__ import annotations
 
+import json
 import re
+import tomllib
 from pathlib import Path
 
 import pymssql
 import pytest
 from conftest import Company, Database
 
-DATABASE_FILES = Path(__file__).parents[1] / "db"
+REPOSITORY = Path(__file__).parents[1]
+DATABASE_FILES = REPOSITORY / "db"
 COMPANY = "Lab Retail$"
+
+
+def test_every_part_has_the_same_version() -> None:
+    version = tomllib.loads((REPOSITORY / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    extensions = (REPOSITORY / "business-central").glob("*/app.json")
+    assert {file.parent.name: json.loads(file.read_text(encoding="utf-8"))["version"] for file in extensions} == {
+        name: f"{version}.0" for name in ("app", "test", "lab")
+    }
+    app = (REPOSITORY / "stocktaking/source/version.pas").read_text(encoding="utf-8")
+    assert f"ProgramVersion = '{version}'" in app
+    assert (REPOSITORY / "CHANGELOG.md").read_text(encoding="utf-8").partition("\n## ")[2].startswith(f"{version} ")
 
 
 def test_only_the_company_layer_names_the_company() -> None:

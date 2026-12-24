@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
-	jobs backup maintain drill restore deadlocks sql lint test check reset \
-	release app app-test count bc-build bc-up bc-test bc-down transfer
+	jobs backup maintain drill restore deadlocks sql lint test check reset app app-test count \
+	release transfer bc-build bc-up bc-test bc-down
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
