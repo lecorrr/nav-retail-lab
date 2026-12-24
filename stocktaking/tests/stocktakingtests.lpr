@@ -5,7 +5,7 @@ program StocktakingTests;
 
 uses
   {$IFDEF UNIX} cthreads, cwstring, {$ENDIF}
-  consoletestrunner, TestCodes, TestCounting, TestExchange;
+  consoletestrunner, TestCodes, TestCounting, TestExchange, TestResults;
 
 var
   Runner: TTestRunner;
