@@ -24,5 +24,7 @@ permissionset 50101 "Repl. Plan"
         codeunit "Repl. Create Transfer Orders" = X,
         page "Repl. Proposals" = X,
         page "Repl. Proposal" = X,
-        page "Repl. Proposal Subform" = X;
+        page "Repl. Proposal Subform" = X,
+        page "Repl. Proposals API" = X,
+        page "Repl. Proposal Lines API" = X;
 }

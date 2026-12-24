@@ -6,7 +6,7 @@ using System.TestLibraries.Security.AccessControl;
 using System.TestLibraries.Utilities;
 
 /// <summary>
-/// What the permission set of the planners allows.
+/// What the two permission sets of the extension allow, and what they do not.
 /// </summary>
 codeunit 50132 "Repl. Permission Tests"
 {
@@ -18,6 +18,33 @@ codeunit 50132 "Repl. Permission Tests"
         PermissionsMock: Codeunit "Permissions Mock";
         ReplTestLibrary: Codeunit "Repl. Test Library";
         ReplCreateTransferOrders: Codeunit "Repl. Create Transfer Orders";
+
+    [Test]
+    procedure WhoSendsProposalsCannotOrder()
+    var
+        ReplProposalHeader: Record "Repl. Proposal Header";
+        WarehouseCode, StoreCode : Code[10];
+        ItemNo: Code[20];
+        ProposalNo: Integer;
+    begin
+        WarehouseCode := ReplTestLibrary.CreateLocation();
+        StoreCode := ReplTestLibrary.CreateStore(WarehouseCode);
+        ItemNo := ReplTestLibrary.CreateItem();
+        PermissionsMock.Start();
+        PermissionsMock.Set('Repl. Send');
+
+        ProposalNo := ReplTestLibrary.CreateProposal();
+        ReplTestLibrary.AddLine(ProposalNo, WarehouseCode, StoreCode, ItemNo, 1);
+        Commit();
+
+        asserterror ReplCreateTransferOrders.Create(ProposalNo);
+        Assert.ExpectedErrorCode('DB:ClientReadDenied');
+        // Without the triggers, because those would be stopped at the lines already.
+        ReplProposalHeader.Get(ProposalNo);
+        asserterror ReplProposalHeader.Delete();
+        Assert.ExpectedErrorCode('DB:ClientDeleteDenied');
+        PermissionsMock.Stop();
+    end;
 
     [Test]
     procedure APlannerTurnsAProposalIntoOrders()
