@@ -1,6 +1,6 @@
 [project]
 name = "nav-retail-lab"
-version = "0.2.0"
+version = "0.3.0"
 description = "A children's goods chain on a Navision-style SQL Server database: T-SQL procedures, reports and the tests behind them"
 readme = "README.md"
 license = "MIT"

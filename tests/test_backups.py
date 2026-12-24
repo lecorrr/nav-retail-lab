@@ -289,6 +289,22 @@ def test_the_drill_restores_checks_and_cleans_up(admin: Database, company: Compa
     assert admin.value("SELECT DB_ID(%s)", f"{COMPANY_DB}_drill") is None
 
 
+def test_a_log_backup_that_goes_on_after_the_moment_is_cut_off_there(admin: Database, company: Company) -> None:
+    # A backup notes its time first and may have to wait for another one. What is committed meanwhile is in it too.
+    backup(admin)
+    noted = now(admin)
+    company.post("CENTRAL", 1, JUNE_1)
+    moment = now(admin)
+    company.post("CENTRAL", 1, JUNE_1)
+    admin.run(
+        f"BACKUP LOG {COMPANY_DB} TO DISK = '/backup/{COMPANY_DB}/{noted:%Y%m%d_%H%M%S}_000_0_log.trn'"
+        f" WITH DESCRIPTION = '{noted.isoformat(' ', 'milliseconds')}', CHECKSUM"
+    )
+    backup(admin, "log")
+    restore(admin, moment)
+    assert entries(admin, COPY) == [1]
+
+
 def test_the_drill_and_the_backup_job_may_run_at_the_same_time(admin: Database, company: Company) -> None:
     company.post("CENTRAL", 1, JUNE_1)
     company.db.run("UPDATE nav.[Item Ledger Entry] SET [Remaining Quantity] = 1")

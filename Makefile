@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
-.PHONY: help env settings up down load verify stock turnover proposal jobs backup maintain drill restore deadlocks \
-	sql lint test check reset
+.PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
+	jobs backup maintain drill restore deadlocks sql lint test check reset
 
 -include .env
 PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD
@@ -18,27 +18,29 @@ SCALE ?= small
 DATE ?= 2026-12-20
 FROM ?= 2026-01-01
 TO ?= 2026-12-20
+ITEM ?= 100001
 COPY ?= $(LAB_DB)_copy
 
-# Everyday commands use logins that can do their own work and nothing else. sa is left for setting up and
-# restoring. db/setup/logins.sql has the rights.
+# Everyday commands use logins that can do their own work and nothing else. sa is left for setting up, restoring
+# and comparing. db/setup/logins.sql has the rights.
 LOGIN = sa
 export SQLCMDPASSWORD = $(MSSQL_SA_PASSWORD)
-stock turnover: LOGIN = nav_reports
-stock turnover: SQLCMDPASSWORD = $(NAV_REPORTS_PASSWORD)
+stock turnover sheet card best: LOGIN = nav_reports
+stock turnover sheet card best: SQLCMDPASSWORD = $(NAV_REPORTS_PASSWORD)
 proposal: LOGIN = nav_planner
 proposal: SQLCMDPASSWORD = $(NAV_PLANNER_PASSWORD)
-verify jobs backup maintain drill deadlocks: LOGIN = nav_operator
-verify jobs backup maintain drill deadlocks: SQLCMDPASSWORD = $(NAV_OPERATOR_PASSWORD)
+verify slow jobs backup maintain drill deadlocks: LOGIN = nav_operator
+verify slow jobs backup maintain drill deadlocks: SQLCMDPASSWORD = $(NAV_OPERATOR_PASSWORD)
 
 COMPOSE := docker compose
 # Passwords go through the environment (-e with a name alone), so that none appears on a command line.
 # -I turns quoted identifiers on, which writing to a table with an indexed view needs. -b makes an SQL
-# error fail the command, and -r1 sends messages to stderr, so progress shows as it happens. The locale
-# keeps Ukrainian names readable.
+# error fail the command, and -r1 sends messages to stderr, apart from the tables. sqlcmd keeps both to itself
+# until a statement is done. The locale keeps Ukrainian names readable.
 IN_SQL := $(COMPOSE) exec -T -e LC_ALL=C.UTF-8 -e SQLCMDPASSWORD $(PASSWORDS:%=-e %) sql
 SQLCMD = $(IN_SQL) /opt/mssql-tools18/bin/sqlcmd -C -I -b -r1 -S localhost -U $(LOGIN)
 TABLE := -W -s "|"
+PERIOD = @FromDate = '$(FROM)', @ToDate = '$(TO)', @LocationCode = $(if $(STORE),N'$(STORE)',NULL)
 
 help:
 	@echo "env        write .env with generated passwords, or add those that are missing"
@@ -47,7 +49,12 @@ help:
 	@echo "verify     list broken entries in the ledgers, and fail if there are any"
 	@echo "stock      stock on a day: make stock DATE=2026-11-30 STORE=S001"
 	@echo "turnover   stock turnover: make turnover FROM=2026-01-01 TO=2026-06-30"
+	@echo "sheet      what came, went and was left: make sheet FROM=2026-11-01 TO=2026-11-30 STORE=S001"
+	@echo "card       every movement of an item: make card ITEM=100001 STORE=S001"
+	@echo "best       what sold best in each store: make best FROM=2026-12-01 TO=2026-12-20"
 	@echo "proposal   what the stores need as of a day: make proposal DATE=2026-12-20"
+	@echo "compare    old-style reports against the new ones: rows, time and reads"
+	@echo "slow       the statements that took the most time in the last seven days"
 	@echo "jobs       the scheduled jobs: last run, next run, errors"
 	@echo "backup     run the backup job now"
 	@echo "maintain   run the maintenance job now"
@@ -103,10 +110,25 @@ stock:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.StockOnDate @OnDate = '$(DATE)', @LocationCode = $(if $(STORE),N'$(STORE)',NULL)"
 
 turnover:
-	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.StockTurnover @FromDate = '$(FROM)', @ToDate = '$(TO)', @LocationCode = $(if $(STORE),N'$(STORE)',NULL)"
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.StockTurnover $(PERIOD)"
+
+sheet:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.StockSheet $(PERIOD)"
+
+card:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.ItemCard @ItemNo = N'$(ITEM)', $(PERIOD)"
+
+best:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.BestSellers $(PERIOD)"
 
 proposal:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC repl.CreateProposal @AsOfDate = '$(DATE)'"
+
+compare:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC old.CompareReports @Report = $(if $(REPORT),N'$(REPORT)',NULL), @FailOnDifference = 1"
+
+slow:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC ops.SlowStatements"
 
 jobs:
 	$(SQLCMD) -d $(ADMIN_DB) $(TABLE) -Q "EXEC dbo.ListJobs @FailOnFailure = 1"

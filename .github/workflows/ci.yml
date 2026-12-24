@@ -38,6 +38,11 @@ jobs:
           make load SCALE=small
           make verify
           make proposal
+      - name: Compare the old reports with the new ones
+        run: |
+          make turnover sheet card best > /dev/null
+          make compare
+          make slow
       - name: Run the scheduled jobs
         run: |
           make backup

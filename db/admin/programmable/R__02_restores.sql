@@ -48,9 +48,10 @@ BEGIN
     );
     CREATE TABLE #Step
     (
-        StepNo      int            IDENTITY (1, 1) NOT NULL,
-        BackupFile  nvarchar(260)  NOT NULL,
-        BackupType  int            NOT NULL
+        StepNo      int             IDENTITY (1, 1) NOT NULL,
+        BackupFile  nvarchar(260)   NOT NULL,
+        BackupType  int             NOT NULL,
+        LastLsn     numeric(25, 0)  NOT NULL
     );
 
     DECLARE @File nvarchar(260), @Message nvarchar(2048);
@@ -99,14 +100,14 @@ BEGIN
         SET @Message = CONCAT(N'/backup/', @DatabaseName, N' has no full backup from before that moment.');
         THROW 55012, @Message, 1;
     END;
-    INSERT INTO #Step (BackupFile, BackupType) VALUES (@File, 1);
+    INSERT INTO #Step (BackupFile, BackupType, LastLsn) VALUES (@File, 1, @Lsn);
 
     SELECT TOP (1) @File = BackupFile, @Lsn = LastLsn
     FROM #Backup
     WHERE BackupType = 5 AND DifferentialBaseId = @BaseId AND FinishedBy <= @Until
     ORDER BY StartedAt DESC;
     IF @@ROWCOUNT = 1
-        INSERT INTO #Step (BackupFile, BackupType) VALUES (@File, 5);
+        INSERT INTO #Step (BackupFile, BackupType, LastLsn) VALUES (@File, 5, @Lsn);
 
     -- Then every log backup that goes on where the one before it ended, up to the one that was started after the
     -- moment. A database that was once restored in place has two histories from that point on, called forks, with
@@ -119,7 +120,7 @@ BEGIN
         ORDER BY StartedAt;
         IF @@ROWCOUNT = 0
             BREAK;
-        INSERT INTO #Step (BackupFile, BackupType) VALUES (@File, 2);
+        INSERT INTO #Step (BackupFile, BackupType, LastLsn) VALUES (@File, 2, @Lsn);
         IF @LogStartedAt >= @Until
             BREAK;
     END;
@@ -191,18 +192,25 @@ BEGIN
     BEGIN TRY
         WHILE @StepNo <= @BackupFiles
         BEGIN
-            SELECT @File = BackupFile, @Type = BackupType FROM #Step WHERE StepNo = @StepNo;
+            SELECT @File = BackupFile, @Type = BackupType, @Lsn = LastLsn FROM #Step WHERE StepNo = @StepNo;
             SET @Sql = CASE @Type
                 WHEN 1 THEN N'RESTORE DATABASE @CopyName FROM DISK = @File WITH NORECOVERY, CHECKSUM' + @Moves
                 WHEN 5 THEN N'RESTORE DATABASE @CopyName FROM DISK = @File WITH NORECOVERY, CHECKSUM'
-                -- Every log but the last ends before the moment and is needed as a whole.
                 ELSE N'RESTORE LOG @CopyName FROM DISK = @File WITH NORECOVERY, CHECKSUM'
-                    + IIF(@StopAt IS NOT NULL AND @StepNo = @BackupFiles, N', STOPAT = @StopAt', N'')
+                    + IIF(@StopAt IS NOT NULL, N', STOPAT = @StopAt', N'')
             END;
             EXEC sys.sp_executesql
                 @Sql,
                 N'@CopyName sysname, @File nvarchar(260), @StopAt datetime',
                 @CopyName = @CopyName, @File = @File, @StopAt = @StopAt;
+            -- A log that was started before the moment can reach beyond it, because a backup may have to wait for its
+            -- turn while others commit. STOPAT cuts it off there, and the logs after it no longer fit.
+            IF @Type = 2
+                AND EXISTS
+                (
+                    SELECT 1 FROM sys.master_files WHERE database_id = DB_ID(@CopyName) AND redo_start_lsn < @Lsn
+                )
+                SET @BackupFiles = @StepNo;
             SET @StepNo += 1;
         END;
         RESTORE DATABASE @CopyName WITH RECOVERY;

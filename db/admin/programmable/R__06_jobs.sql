@@ -176,6 +176,7 @@ BEGIN
             s.job_id = @JobId
             AND line.value NOT LIKE N'Processed % pages for database %'
             AND line.value NOT LIKE N'RESTORE LOG successfully processed %'
+            AND line.value NOT LIKE N'This backup set contains records that were logged before %'
         ORDER BY line.ordinal;
     OPEN Printed;
     FETCH NEXT FROM Printed INTO @Line;

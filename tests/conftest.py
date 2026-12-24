@@ -166,7 +166,7 @@ class Company:
         item: str = "1001",
         entry_type: int | None = None,
         cost: int | None = None,
-        sales: int = 0,
+        sales: int | Decimal = 0,
     ) -> int:
         """One item ledger entry with its value entry. Goods going out are a sale unless told otherwise."""
         self.entry_no += 1
@@ -236,6 +236,17 @@ def server() -> None:
 def db(server: None) -> Iterator[Database]:
     database = Database()
     database.clear()
+    yield database
+    database.close()
+
+
+@pytest.fixture(scope="module")
+def tiny(server: None) -> Iterator[Database]:
+    """Three stores, 60 items, twelve weeks. The tests that share it only read, and come before the
+    ones with the db fixture, which empties the database."""
+    database = Database()
+    database.clear()
+    database.run("EXEC sim.LoadCompany @ScaleName = 'tiny'")
     yield database
     database.close()
 

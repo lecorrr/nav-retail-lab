@@ -8,12 +8,21 @@ import pymssql
 import pytest
 from conftest import ADMIN_DB, COMPANY_DB, Company, Database
 
-READ_STOCK = "EXEC rpt.StockOnDate @OnDate = '20260601'"
-CREATE_PROPOSAL = "EXEC repl.CreateProposal @AsOfDate = '20260601'"
-CHECK_LEDGERS = "EXEC ops.CheckLedgers"
-READ_TABLE = "SELECT TOP (1) 1 AS x FROM nav.[Item]"
-READ_NAVISION = "SELECT TOP (1) 1 AS x FROM dbo.[Lab Retail$Item]"
-LOAD = "EXEC sim.LoadCompany @ScaleName = 'tiny'"
+ALLOWED = {
+    "nav_reports": {
+        "EXEC rpt.StockOnDate @OnDate = '20260601'",
+        "EXEC rpt.BestSellers @FromDate = '20260601', @ToDate = '20260601'",
+    },
+    "nav_planner": {"EXEC repl.CreateProposal @AsOfDate = '20260601'"},
+    "nav_operator": {"EXEC ops.CheckLedgers", "EXEC ops.SlowStatements"},
+}
+FOR_NOBODY = {
+    "SELECT TOP (1) 1 AS x FROM nav.[Item]",
+    "SELECT TOP (1) 1 AS x FROM dbo.[Lab Retail$Item]",
+    "EXEC sim.LoadCompany @ScaleName = 'tiny'",
+    "EXEC old.StockOnDate @OnDate = '20260601'",
+    "EXEC old.CompareReports",
+}
 
 type Connect = Callable[[str, str], Database]
 
@@ -31,17 +40,14 @@ def connect(company: Company) -> Iterator[Connect]:
         database.close()
 
 
-@pytest.mark.parametrize(
-    ("login", "allowed"),
-    [("nav_reports", READ_STOCK), ("nav_planner", CREATE_PROPOSAL), ("nav_operator", CHECK_LEDGERS)],
-)
-def test_a_login_does_its_own_work_and_nothing_else(connect: Connect, login: str, allowed: str) -> None:
+@pytest.mark.parametrize("login", ALLOWED)
+def test_a_login_does_its_own_work_and_nothing_else(connect: Connect, login: str) -> None:
     database = connect(login, COMPANY_DB)
-    database.rows(allowed)
-    everything = {READ_STOCK, CREATE_PROPOSAL, CHECK_LEDGERS, READ_TABLE, READ_NAVISION, LOAD}
-    for forbidden in sorted(everything - {allowed}):
+    for statement in sorted(ALLOWED[login]):
+        database.run(statement)
+    for forbidden in sorted(FOR_NOBODY.union(*ALLOWED.values()) - ALLOWED[login]):
         with pytest.raises(pymssql.Error, match="permission was denied"):
-            database.rows(forbidden)
+            database.run(forbidden)
 
 
 def test_the_operator_starts_jobs_but_makes_no_backups_of_his_own(jobs: Database, connect: Connect) -> None:

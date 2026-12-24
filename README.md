@@ -27,10 +27,28 @@ what is in stock and on the road, rounds up to whole packs, and shares out what 
 
 **Reports.** `rpt.StockOnDate` shows stock and its cost at the end of any day. `rpt.StockTurnover` gives
 turns, days of stock and margin per category, from the average of every day and not of the two ends.
+`rpt.StockSheet` has what came, went and was left in a period, `rpt.ItemCard` every movement of an item with the
+stock after it, and `rpt.BestSellers` what sold best in each store.
+
+**Old reports, rewritten.** Every report has a namesake that does the job the old way: with a cursor, a loop over the
+days or a function for every row. They were written for this lab. `make compare` runs both on the same data, checks
+that every row is the same, and shows time and reads before and after. On the company called `small` below:
+
+| Report | Time before | after | Pages read before | after |
+|---|---|---|---|---|
+| Stock on a date | 3.6 s | 0.16 s | 549,000 | 20,000 |
+| Turnover, 12 weeks | 8.5 s | 0.15 s | 991,000 | 12,000 |
+| Stock sheet, 12 weeks | 4.1 s | 0.33 s | 1,950,000 | 21,000 |
+| Card of one item in one store | 1.8 s | 0.005 s | 1,420,000 | 2,100 |
+| Best sellers, 12 weeks | 1.0 s | 0.06 s | 105,000 | 19,000 |
+
+On `full` the turnover went from 8.5 minutes to 5.5 seconds. [docs/tuning.md](docs/tuning.md) says what was wrong with
+each, what helped and what did not.
 
 **Ledger checks**, `ops.CheckLedgers`. Without constraints a ledger can break in silence. This finds
 negative stock, open quantities that do not add up, entries without value and value without an entry,
 value without stock, transfers that lose goods, and entries of items that no longer exist.
+`ops.SlowStatements` next to it says where the time goes, from Query Store.
 
 **Administration**, in a database of its own, `nav_admin`, run by SQL Server Agent.
 
@@ -66,6 +84,7 @@ make load SCALE=small
 make verify
 make turnover
 make proposal
+make compare
 make backup
 make drill
 make jobs
@@ -79,13 +98,13 @@ production, and starting the container accepts Microsoft's licence terms for it.
 ## Checks
 
 `make check` runs sqlfluff, ruff and strict mypy, then the tests against a real SQL Server. CI does the
-same, then loads the `small` company, checks its ledgers and runs the scheduled jobs. At the end it deletes
-the volume with the data and brings the company back from the backup files alone.
+same, then loads the `small` company, checks its ledgers, compares the old reports with the new ones and runs the
+scheduled jobs. At the end it deletes the volume with the data and brings the company back from the backup files alone.
 
 Every rule of the replenishment has a test of its own, and a property test looks for a chain that would make
-the warehouse give away more than it has. The reports are compared with ledgers worked out by hand. Backups
-are restored to moments before and after each other, deadlocks are provoked, and every login tries what it
-must not do.
+the warehouse give away more than it has. The reports are compared with ledgers worked out by hand, and with the
+old ones on random ledgers. Backups are restored to moments before and after each other, deadlocks are provoked, and
+every login tries what it must not do.
 
 ## Layout
 
@@ -95,7 +114,7 @@ db/migrations/    tables, applied once and in order
 db/programmable/  procedures, functions and views, applied again when they change
 db/admin/         the same two for nav_admin: backups, restores, maintenance, jobs, deadlocks
 tests/            pytest, with a small Navision company to fill by hand
-docs/             how Navision keeps its data, and how to look after the server
+docs/             how Navision keeps its data, how the reports got faster, and how to look after the server
 ```
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the schemas, who may write where, and the decisions behind them.

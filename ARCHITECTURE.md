@@ -12,6 +12,7 @@ flowchart LR
     nav --> rpt["rpt<br>reports"]
     nav --> repl["repl<br>replenishment"]
     nav --> ops["ops<br>ledger checks"]
+    nav --> old["old<br>the reports as they were"]
     agent["SQL Server Agent"] --> admin["nav_admin<br>backups, restores, maintenance"]
     agent --> ops
     admin --> files[("/backup")]
@@ -23,16 +24,17 @@ flowchart LR
 | `nav` | A synonym per Navision table, a view over the SIFT totals | `dbo` | nothing |
 | `rpt` | Reports, one procedure each | `nav` | nothing |
 | `repl` | Replenishment proposals and the procedure that makes them | `nav`, `util` | `repl` |
-| `ops` | Checks on the ledgers, and the marks that a restore drill leaves | `nav` | nothing |
+| `ops` | Checks on the ledgers, where the time goes, and the marks that a restore drill leaves | `nav` | nothing |
+| `old` | The reports as they used to be written, and the comparison with `rpt` | `nav`, `rpt`, `sim` | nothing |
 | `sim` | Stands in for Navision's posting code and fills the company with trade | `nav`, `util` | `nav`, `sim` |
 | `util` | A table of numbers | | |
 
 | Login | May | Used by |
 |---|---|---|
-| `nav_reports` | run the reports | `make stock`, `make turnover` |
+| `nav_reports` | run the reports | `make stock`, `make turnover`, `make card` and so on |
 | `nav_planner` | calculate and read proposals | `make proposal` |
-| `nav_operator` | check the ledgers, start the jobs and see how they ended, read the deadlock report | `make verify`, `make backup`, `make jobs` and so on |
-| `sa` | everything | setting up, loading, restoring |
+| `nav_operator` | check the ledgers, see what is slow, start the jobs and see how they ended, read the deadlock report | `make verify`, `make slow`, `make jobs` and so on |
+| `sa` | everything | setting up, loading, restoring, comparing |
 
 None of the first three can read a table or make a backup of their own.
 
@@ -62,6 +64,13 @@ the replenishment scan whole ledgers, so those statements ask for four with a hi
 
 **Row versions for reports.** With `READ_COMMITTED_SNAPSHOT` on, a report neither waits for posting
 nor holds it up, and needs no `NOLOCK`, which can read entries twice or miss them.
+
+**No indexes of our own on Navision's tables.** Navision creates and drops them from its own definitions, and every
+further one is paid for by each posting. The reports get by with its keys and its running totals, and
+[docs/tuning.md](docs/tuning.md) has what that brought.
+
+**The old reports stay in the database.** They are the proof that the new ones give the same rows, on any company that
+is loaded and not only in the tests. No role may run them.
 
 **Migrations with Flyway.** Tables change through numbered files that are never edited once applied.
 Procedures, functions and views are `CREATE OR ALTER` in files that Flyway runs again whenever they
@@ -97,3 +106,4 @@ that can be read in a sitting are.
 | 53001 to 53099 | `sim` |
 | 54001 to 54099 | `ops` |
 | 55001 to 55099 | `nav_admin` |
+| 56001 to 56099 | `old` |

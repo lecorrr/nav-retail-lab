@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0 (2026-12-24)
+
+- The reports have old-style namesakes in the schema `old`, with cursors, loops and a function for every row.
+  `make compare` runs both on the company that is loaded, compares every row, and shows time and reads.
+- `docs/tuning.md`: what was wrong with each, what helped, what did not, and where the two differ on purpose.
+- Three new reports: `rpt.StockSheet` (`make sheet`), `rpt.ItemCard` (`make card`) and `rpt.BestSellers`
+  (`make best`).
+- `ops.SlowStatements` (`make slow`): the statements that took the most time, from Query Store.
+- `rpt.StockTurnover` is four times faster. It adds up by item before it looks up the categories, and can use several
+  cores that way.
+- `dbo.RestoreCopy` stops at the moment even when the log backup before it reaches a little further. Until now such a
+  copy could hold what was committed a fraction of a second later. The restore drill noticed it, once in a while.
+
 ## 0.2.0 (2026-12-23)
 
 - `nav_admin`, a database for looking after the server: backups that are due by their age, a restore to any

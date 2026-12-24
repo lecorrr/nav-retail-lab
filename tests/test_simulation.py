@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Iterator
 from decimal import ROUND_HALF_UP, Decimal
 
 import pymssql
@@ -12,17 +11,6 @@ from conftest import SALE, Database
 
 LAST_SUNDAY = dt.date(2026, 12, 20)
 VAT = Decimal("1.2")
-
-
-@pytest.fixture(scope="module")
-def tiny(server: None) -> Iterator[Database]:
-    """Three stores, 60 items, twelve weeks. The tests that share it only read, and come before the
-    ones with the db fixture, which empties the database."""
-    database = Database()
-    database.clear()
-    database.run("EXEC sim.LoadCompany @ScaleName = 'tiny'")
-    yield database
-    database.close()
 
 
 def ledger(db: Database) -> list[tuple[object, ...]]:
