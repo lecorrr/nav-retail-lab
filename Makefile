@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
 	jobs backup maintain drill restore deadlocks sql lint test check reset \
-	release
+	release app-test
 
 -include .env
 PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -68,6 +68,7 @@ help:
 	@echo "check      lint and test"
 	@echo "lint       format, lint and type checks"
 	@echo "test       the tests, in databases of their own"
+	@echo "app-test   the tests of the stocktaking app; needs the package lazarus"
 	@echo "reset      delete the database and create it empty"
 	@echo "down       stop SQL Server; the data stays"
 
@@ -167,6 +168,10 @@ lint:
 test: settings
 	$(call deploy,$(TEST_DB),$(TEST_ADMIN_DB))
 	uv run pytest
+
+app-test:
+	lazbuild --quiet --quiet stocktaking/tests/stocktakingtests.lpi
+	stocktaking/build/stocktakingtests --all --format=plain
 
 check: lint test
 
