@@ -1,0 +1,142 @@
+object DifferencesWindow: TDifferencesWindow
+  Left = 340
+  Height = 600
+  Top = 150
+  Width = 1040
+  ActiveControl = LinesGrid
+  Caption = 'Розбіжності'
+  ClientHeight = 600
+  ClientWidth = 1040
+  Constraints.MinHeight = 420
+  Constraints.MinWidth = 860
+  KeyPreview = True
+  Position = poOwnerFormCenter
+  OnKeyDown = FormKeyDown
+  object SummaryLabel: TLabel
+    Top = 0
+    Align = alTop
+    BorderSpacing.Around = 14
+    WordWrap = True
+  end
+  object ButtonPanel: TPanel
+    Top = 550
+    Height = 40
+    Align = alBottom
+    BevelOuter = bvNone
+    BorderSpacing.Around = 14
+    TabOrder = 1
+    object RefreshButton: TButton
+      Left = 0
+      Width = 150
+      Align = alLeft
+      Caption = 'Оновити (F5)'
+      OnClick = RefreshButtonClick
+      TabOrder = 0
+    end
+    object RecountButton: TButton
+      Left = 160
+      Width = 200
+      Align = alLeft
+      BorderSpacing.Left = 10
+      Caption = 'Порахувати ще раз'
+      OnClick = RecountButtonClick
+      TabOrder = 1
+    end
+    object SaveButton: TButton
+      Left = 370
+      Width = 200
+      Align = alLeft
+      BorderSpacing.Left = 10
+      Caption = 'Зберегти для Navision'
+      Enabled = False
+      OnClick = SaveButtonClick
+      TabOrder = 2
+    end
+    object CloseCountButton: TButton
+      Left = 830
+      Width = 200
+      Align = alRight
+      BorderSpacing.Left = 10
+      Caption = 'Закрити підрахунок'
+      OnClick = CloseCountButtonClick
+      TabOrder = 4
+    end
+    object CancelCountButton: TButton
+      Left = 620
+      Width = 200
+      Align = alRight
+      Caption = 'Скасувати підрахунок'
+      OnClick = CancelCountButtonClick
+      TabOrder = 3
+    end
+  end
+  object LinesGrid: TStringGrid
+    Align = alClient
+    BorderSpacing.Left = 14
+    BorderSpacing.Right = 14
+    AutoFillColumns = True
+    ColCount = 7
+    Columns = <    
+      item
+        SizePriority = 0
+        ReadOnly = True
+        Title.Caption = 'Номер'
+        Width = 120
+      end    
+      item
+        ReadOnly = True
+        Title.Caption = 'Товар'
+        Width = 260
+      end    
+      item
+        Alignment = taRightJustify
+        SizePriority = 0
+        ReadOnly = True
+        Title.Alignment = taRightJustify
+        Title.Caption = 'За книгами'
+        Width = 100
+      end    
+      item
+        Alignment = taRightJustify
+        SizePriority = 0
+        ReadOnly = True
+        Title.Alignment = taRightJustify
+        Title.Caption = 'Пораховано'
+        Width = 100
+      end    
+      item
+        Alignment = taRightJustify
+        SizePriority = 0
+        ReadOnly = True
+        Title.Alignment = taRightJustify
+        Title.Caption = 'Різниця'
+        Width = 90
+      end    
+      item
+        Alignment = taRightJustify
+        SizePriority = 0
+        ReadOnly = True
+        Title.Alignment = taRightJustify
+        Title.Caption = 'Сума, грн'
+        Width = 110
+      end    
+      item
+        SizePriority = 0
+        ReadOnly = True
+        Title.Caption = 'Примітка'
+        Width = 220
+      end>
+    FixedCols = 0
+    Options = [goFixedVertLine, goFixedHorzLine, goHorzLine, goRowSelect, goThumbTracking, goSmoothScroll]
+    RowCount = 1
+    TabOrder = 0
+  end
+  object SaveDialog: TSaveDialog
+    Title = 'Зберегти для Navision'
+    DefaultExt = '.csv'
+    Filter = 'CSV|*.csv'
+    Options = [ofOverwritePrompt, ofEnableSizing, ofViewDetail]
+    Left = 520
+    Top = 300
+  end
+end
