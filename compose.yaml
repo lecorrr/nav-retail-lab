@@ -1,5 +1,9 @@
 name: nav-retail-lab
 
+# A range of its own for the network. Docker has about 30 to give away, and they run out on a computer with many
+# projects.
+x-subnet: &subnet ${LAB_SUBNET:-198.18.66.0/28}
+
 x-logging: &logging
   driver: json-file
   options:
@@ -11,6 +15,10 @@ services:
     # Pinned on purpose. Microsoft withdrew the CU28 image from its registry in December 2026, and the
     # SQL Server 2025 images can crash while starting (microsoft/mssql-docker issues 974 and 977).
     image: mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04
+    # When the network changes, Compose moves the running container to the new one without its name, and nothing finds
+    # "sql" there any more. The label changes along with the network, so the container is made anew instead.
+    labels:
+      nav-retail-lab.subnet: *subnet
     # The image's start script keeps SIGTERM to itself, so stopping the container would kill the server
     # and leave it to crash recovery (issue 968). Started directly, it shuts down cleanly.
     entrypoint: ["/opt/mssql/bin/sqlservr"]
@@ -78,6 +86,12 @@ services:
     volumes:
       - ./db:/db:ro
     logging: *logging
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: *subnet
 
 volumes:
   sql-data:
