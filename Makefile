@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
 	jobs backup maintain drill restore deadlocks sql lint test check reset \
-	release app-test
+	release app app-test count
 
 -include .env
 PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -21,6 +21,7 @@ DATE ?= 2026-12-20
 FROM ?= 2026-01-01
 TO ?= 2026-12-20
 ITEM ?= 100001
+ROLE ?= counter
 COPY ?= $(LAB_DB)_copy
 
 # Everyday commands use logins that can do their own work and nothing else. sa is left for setting up, restoring
@@ -65,6 +66,8 @@ help:
 	@echo "restore    keep a copy of a moment: make restore AT='2026-12-20 14:02' (the server's time, UTC)"
 	@echo "deadlocks  who was in a deadlock in the last seven days, and over what"
 	@echo "sql        open sqlcmd in the database"
+	@echo "app        build the stocktaking app; needs the packages lazarus and tdsodbc"
+	@echo "count      count a store: make count, or make count ROLE=supervisor"
 	@echo "check      lint and test"
 	@echo "lint       format, lint and type checks"
 	@echo "test       the tests, in databases of their own"
@@ -169,11 +172,22 @@ test: settings
 	$(call deploy,$(TEST_DB),$(TEST_ADMIN_DB))
 	uv run pytest --ignore=tests/test_stocktaking_app.py
 
-app-test: settings
+app:
+	lazbuild --quiet --quiet stocktaking/stocktaking.lpi
+	stocktaking/build/stocktaking --version
+
+app-test: settings app
 	lazbuild --quiet --quiet stocktaking/tests/stocktakingtests.lpi
 	stocktaking/build/stocktakingtests --all --format=plain
 	$(call deploy,$(TEST_DB),$(TEST_ADMIN_DB))
 	uv run pytest tests/test_stocktaking_app.py
+
+# ROLE is counter or supervisor. Each has a folder of its own, as if they sat at two computers, so both can count at
+# once. The password goes through the environment, like the others.
+count: export STOCKTAKING_PASSWORD = $(NAV_$(shell echo $(ROLE) | tr a-z A-Z)_PASSWORD)
+count: settings
+	stocktaking/build/stocktaking --host=127.0.0.1 --port=$(NAVLAB_PORT) --database=$(LAB_DB) --login=nav_$(ROLE) \
+		--folder='$(HOME)/.config/nav-retail-lab/$(ROLE)'
 
 check: lint test
 

@@ -1,0 +1,179 @@
+object StartWindow: TStartWindow
+  Left = 420
+  Height = 420
+  Top = 200
+  Width = 520
+  Caption = 'Інвентаризація'
+  ClientHeight = 420
+  ClientWidth = 520
+  Constraints.MinHeight = 380
+  Constraints.MinWidth = 460
+  Position = poScreenCenter
+  OnCloseQuery = FormCloseQuery
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  object SignInPage: TPanel
+    Left = 0
+    Height = 360
+    Top = 0
+    Width = 520
+    Align = alClient
+    BevelOuter = bvNone
+    BorderSpacing.Around = 16
+    TabOrder = 0
+    object SignInFields: TPanel
+      Left = 0
+      Height = 200
+      Top = 0
+      Width = 488
+      Align = alTop
+      AutoSize = True
+      BevelOuter = bvNone
+      ChildSizing.HorizontalSpacing = 12
+      ChildSizing.VerticalSpacing = 10
+      ChildSizing.Layout = cclLeftToRightThenTopToBottom
+      ChildSizing.ControlsPerLine = 2
+      TabOrder = 0
+      object NameLabel: TLabel
+        Caption = 'Ваше ім''я'
+        FocusControl = NameEdit
+        Layout = tlCenter
+      end
+      object NameEdit: TEdit
+        Constraints.MinWidth = 380
+        MaxLength = 50
+        TabOrder = 0
+      end
+      object HostLabel: TLabel
+        Caption = 'Сервер'
+        FocusControl = HostEdit
+        Layout = tlCenter
+      end
+      object HostEdit: TEdit
+        Constraints.MinWidth = 380
+        TabOrder = 1
+      end
+      object PortLabel: TLabel
+        Caption = 'Порт'
+        FocusControl = PortEdit
+        Layout = tlCenter
+      end
+      object PortEdit: TEdit
+        Constraints.MinWidth = 380
+        MaxLength = 5
+        NumbersOnly = True
+        TabOrder = 2
+      end
+      object DatabaseLabel: TLabel
+        Caption = 'База даних'
+        FocusControl = DatabaseEdit
+        Layout = tlCenter
+      end
+      object DatabaseEdit: TEdit
+        Constraints.MinWidth = 380
+        TabOrder = 3
+      end
+      object LoginLabel: TLabel
+        Caption = 'Користувач'
+        FocusControl = LoginEdit
+        Layout = tlCenter
+      end
+      object LoginEdit: TEdit
+        Constraints.MinWidth = 380
+        TabOrder = 4
+      end
+      object PasswordLabel: TLabel
+        Caption = 'Пароль'
+        FocusControl = PasswordEdit
+        Layout = tlCenter
+      end
+      object PasswordEdit: TEdit
+        Constraints.MinWidth = 380
+        EchoMode = emPassword
+        PasswordChar = '*'
+        TabOrder = 5
+      end
+    end
+    object SignInButton: TButton
+      Left = 0
+      Height = 36
+      Top = 260
+      Width = 488
+      Align = alTop
+      BorderSpacing.Top = 18
+      Caption = 'Увійти'
+      Default = True
+      OnClick = SignInButtonClick
+      TabOrder = 1
+    end
+  end
+  object ChoicePage: TPanel
+    Left = 0
+    Height = 360
+    Top = 0
+    Width = 520
+    Align = alClient
+    BevelOuter = bvNone
+    BorderSpacing.Around = 16
+    TabOrder = 1
+    Visible = False
+    object CountsLabel: TLabel
+      Top = 0
+      Align = alTop
+      Caption = 'Де зараз рахують'
+    end
+    object CountsList: TListBox
+      Align = alClient
+      BorderSpacing.Top = 6
+      ItemHeight = 0
+      OnDblClick = JoinButtonClick
+      OnKeyPress = CountsListKeyPress
+      TabOrder = 0
+      TopIndex = -1
+    end
+    object JoinButton: TButton
+      Top = 260
+      Height = 36
+      Align = alBottom
+      BorderSpacing.Top = 10
+      Caption = 'Рахувати'
+      OnClick = JoinButtonClick
+      TabOrder = 1
+    end
+    object SupervisorPanel: TPanel
+      Top = 310
+      Height = 40
+      Align = alBottom
+      BevelOuter = bvNone
+      BorderSpacing.Top = 14
+      TabOrder = 2
+      object StartCountButton: TButton
+        Left = 280
+        Width = 200
+        Align = alRight
+        BorderSpacing.Left = 10
+        Caption = 'Почати підрахунок'
+        OnClick = StartCountButtonClick
+        TabOrder = 1
+      end
+      object PlacesBox: TComboBox
+        Align = alClient
+        ItemHeight = 0
+        Style = csDropDownList
+        TabOrder = 0
+      end
+    end
+  end
+  object MessageLabel: TLabel
+    Top = 370
+    Align = alBottom
+    AutoSize = False
+    BorderSpacing.Left = 16
+    BorderSpacing.Right = 16
+    BorderSpacing.Bottom = 10
+    Font.Color = clMaroon
+    Height = 44
+    ParentFont = False
+    WordWrap = True
+  end
+end

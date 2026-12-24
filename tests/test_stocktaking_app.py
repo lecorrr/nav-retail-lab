@@ -60,3 +60,25 @@ def test_the_calls_to_the_procedures(shops: Company) -> None:
     )
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Number of run tests: 7" in done.stdout, done.stdout
+
+
+@pytest.mark.parametrize(("role", "login"), [([], "nav_counter"), (["ROLE=supervisor"], "nav_supervisor")])
+def test_make_count_hands_over_the_password_and_does_not_show_it(tmp_path: Path, role: list[str], login: str) -> None:
+    # In place of the app, a program that says what it was given.
+    program = tmp_path / "stocktaking" / "build" / "stocktaking"
+    program.parent.mkdir(parents=True)
+    program.write_text('#!/bin/sh\necho "given $STOCKTAKING_PASSWORD"\n', encoding="utf-8")
+    program.chmod(0o755)
+    passwords = {f"{name.upper()}_PASSWORD": f"secret-of-{name}" for name in ("nav_counter", "nav_supervisor")}
+    shown = subprocess.run(  # noqa: S603
+        ["make", "--file", str(REPOSITORY / "Makefile"), "count", *role],  # noqa: S607
+        cwd=tmp_path,
+        env=os.environ | passwords,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    ).stdout
+    assert f"--login={login} " in shown
+    assert f"given secret-of-{login}" in shown
+    assert shown.count("secret") == 1
