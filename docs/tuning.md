@@ -17,7 +17,7 @@ and the few cases where the two differ on purpose.
 | `StockTurnover`, 12 weeks | 8.5 s | 0.15 s | 991,000 | 12,000 |
 | `StockSheet`, 12 weeks | 4.1 s | 0.33 s | 1,950,000 | 21,000 |
 | `ItemCard`, one item in one store | 1.8 s | 0.005 s | 1,420,000 | 2,100 |
-| `BestSellers`, 12 weeks | 1.0 s | 0.06 s | 105,000 | 19,000 |
+| `BestSellers`, 12 weeks | 1.0 s | 0.06 s | 118,000 | 19,000 |
 
 `full`, 11 million entries:
 

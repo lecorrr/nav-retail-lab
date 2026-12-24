@@ -40,7 +40,7 @@ that every row is the same, and shows time and reads before and after. On the co
 | Turnover, 12 weeks | 8.5 s | 0.15 s | 991,000 | 12,000 |
 | Stock sheet, 12 weeks | 4.1 s | 0.33 s | 1,950,000 | 21,000 |
 | Card of one item in one store | 1.8 s | 0.005 s | 1,420,000 | 2,100 |
-| Best sellers, 12 weeks | 1.0 s | 0.06 s | 105,000 | 19,000 |
+| Best sellers, 12 weeks | 1.0 s | 0.06 s | 118,000 | 19,000 |
 
 On `full` the turnover went from 8.5 minutes to 5.5 seconds. [docs/tuning.md](docs/tuning.md) says what was wrong with
 each, what helped and what did not.
