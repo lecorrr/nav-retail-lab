@@ -74,3 +74,9 @@ and nothing keeps two items from having the same one. Business Central calls the
 
 Codes that begin with 20 to 29 are free for use inside a company. The lab's begin with 20, so that none belongs to a
 real product.
+
+## Counting stock
+
+What was counted reaches the ledger through the physical inventory journal. Its lines have the quantity by the books and
+the quantity found, and posting writes the difference: entry type 2 when there is more than the books say, and 3 when
+there is less. `cnt.ListJournalLines` gives a closed count in this form.

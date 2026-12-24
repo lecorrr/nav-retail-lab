@@ -6,11 +6,13 @@ import datetime as dt
 import json
 import threading
 import uuid
+from decimal import Decimal
 from typing import Any
 
 import pymssql
 import pytest
 from conftest import Company, Database, Row
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 DAY = dt.date(2026, 6, 1)
@@ -63,6 +65,13 @@ class Count:
             for row in self.db.rows("EXEC cnt.ListDifferences %d", self.no)
         }
 
+    def close(self, *, not_counted_is_zero: bool = False) -> None:
+        self.db.run("EXEC cnt.CloseCount %d, N'Ірина', %d", self.no, int(not_counted_is_zero))
+
+    def result(self) -> dict[str, tuple[Any, ...]]:
+        lines = self.db.rows("SELECT * FROM cnt.StockCountLine WHERE StockCountId = %d", self.no)
+        return {line["ItemNo"]: (line["BookQty"], line["CountedQty"]) for line in lines}
+
 
 @pytest.fixture
 def store(company: Company) -> Company:
@@ -77,6 +86,14 @@ def store(company: Company) -> Company:
 @pytest.fixture
 def count(store: Company, db: Database) -> Count:
     return Count(db, store, db.value("EXEC cnt.StartCount N'S001', N'Ірина'"))
+
+
+def test_a_count_that_matches_the_books_has_no_differences(count: Count) -> None:
+    count.scan(quantity=4)
+    count.scan(quantity=6)
+    assert count.differences() == {}
+    count.close()
+    assert count.result() == {"1001": (10, 10)}
 
 
 def test_missing_and_surplus_goods_are_found(count: Count) -> None:
@@ -200,6 +217,13 @@ def test_scans_have_to_be_a_json_array(count: Count, db: Database, scans: str | 
         db.run("EXEC cnt.RecordScans %d, %s", count.no, scans)
 
 
+def test_an_empty_shelf_is_a_result_too(count: Count) -> None:
+    count.scan(quantity=0)
+    assert count.differences() == {"1001": (10, 0, -10, "counted")}
+    count.close()
+    assert count.result() == {"1001": (10, 0)}
+
+
 # Goods that move while people count
 
 
@@ -208,6 +232,20 @@ def test_goods_booked_before_the_app_last_heard_from_the_server_are_in_the_books
     count.listen()
     count.scan(quantity=15)
     assert count.differences() == {}
+
+
+def test_an_item_that_moved_after_its_scan_has_to_be_counted_again(count: Count) -> None:
+    count.scan(quantity=10)
+    count.company.post("S001", -1, DAY)
+    assert count.differences() == {"1001": (10, 10, 0, "moved")}
+    with pytest.raises(pymssql.Error, match="Count them again: 1001"):
+        count.close()
+    assert count.listen()["Status"] == "Open"
+    count.recount()
+    count.listen()
+    count.scan(quantity=9)
+    count.close()
+    assert count.result() == {"1001": (9, 9)}
 
 
 def test_a_scan_that_arrives_late_does_not_hide_that_the_goods_moved(count: Count) -> None:
@@ -285,10 +323,116 @@ def test_only_known_items_are_counted_again(count: Count) -> None:
         count.recount("9999")
 
 
+# Closing
+
+
+def test_what_nobody_scanned_stops_the_closing_unless_it_is_taken_for_gone(count: Count) -> None:
+    count.scan("1002", 1)
+    assert count.differences() == {"1001": (10, None, None, "not counted"), "1002": (0, 1, 1, "counted")}
+    with pytest.raises(pymssql.Error, match="nobody has scanned: 1"):
+        count.close()
+    assert count.result() == {}
+    count.close(not_counted_is_zero=True)
+    assert count.result() == {"1001": (10, 0), "1002": (0, 1)}
+    assert count.differences() == {"1001": (10, 0, -10, "not counted"), "1002": (0, 1, 1, "counted")}
+
+
+def test_less_than_nothing_cannot_be_counted(count: Count) -> None:
+    count.scan(quantity=-1)
+    with pytest.raises(pymssql.Error, match="More was taken back than was counted"):
+        count.close()
+
+
+def test_the_result_does_not_change_after_the_closing(count: Count) -> None:
+    count.scan(quantity=8)
+    count.close()
+    count.company.post("S001", -8, DAY)
+    assert count.differences() == {"1001": (10, 8, -2, "counted")}
+    for change in (
+        lambda: count.send(count.make()),
+        count.recount,
+        count.close,
+        lambda: count.db.run("EXEC cnt.CancelCount %d, N'Ірина'", count.no),
+    ):
+        with pytest.raises(pymssql.Error, match="no such open count"):
+            change()
+    assert count.result() == {"1001": (10, 8)}
+
+
+def test_closing_waits_for_scans_that_are_being_stored(count: Count, second_connection: Database) -> None:
+    count.scan(quantity=9)
+    second_connection.run("BEGIN TRANSACTION")
+    second_connection.rows("EXEC cnt.RecordScans %d, %s", count.no, json.dumps([count.make()]))
+    count.db.run("SET LOCK_TIMEOUT 200")
+    with pytest.raises(pymssql.Error, match="Lock request time out"):
+        count.close()
+    second_connection.run("COMMIT TRANSACTION")
+    count.close()
+    assert count.result() == {"1001": (10, 10)}
+
+
+def test_the_differences_become_lines_for_the_physical_inventory_journal(count: Count, db: Database) -> None:
+    db.run("UPDATE nav.[Item] SET [Unit Cost] = 12.5")
+    count.company.item("1003")
+    count.company.post("S001", 1, DAY, item="1003")
+    count.listen()
+    count.scan("1001", 7)
+    count.scan("1002", 2)
+    count.scan("1003", 1)
+    with pytest.raises(pymssql.Error, match="Close the count first"):
+        db.run("EXEC cnt.ListJournalLines %d", count.no)
+    count.close()
+    lines = db.rows("EXEC cnt.ListJournalLines %d", count.no)
+    assert [
+        (line["ItemNo"], line["EntryType"], line["Quantity"], line["QtyCalculated"], line["QtyPhysInventory"])
+        for line in lines
+    ] == [("1001", 3, 3, 10, 7), ("1002", 2, 2, 0, 2)]
+    assert {(line["DocumentNo"], line["LocationCode"], line["UnitCost"]) for line in lines} == {
+        (f"COUNT{count.no:06}", "S001", Decimal("12.5"))
+    }
+
+
 quantities = st.lists(st.tuples(st.sampled_from(["1001", "1002"]), st.integers(0, 50)), max_size=6)
 
 
+@settings(max_examples=15, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(booked=quantities, found=quantities)
+def test_after_the_adjustments_the_ledger_says_what_was_found(
+    db: Database, booked: list[tuple[str, int]], found: list[tuple[str, int]]
+) -> None:
+    db.clear()
+    company = Company(db)
+    company.location("S001")
+    for item in ("1001", "1002"):
+        company.item(item)
+    for item, quantity in booked:
+        if quantity:
+            company.post("S001", quantity, DAY, item=item)
+    count = Count(db, company, db.value("EXEC cnt.StartCount N'S001', N'Ірина'"))
+    for item, quantity in found:
+        count.scan(item, quantity)
+    count.close(not_counted_is_zero=True)
+    for line in db.rows("EXEC cnt.ListJournalLines %d", count.no):
+        sign = 1 if line["EntryType"] == 2 else -1
+        company.post("S001", sign * int(line["Quantity"]), DAY, item=line["ItemNo"], entry_type=line["EntryType"])
+    stock = db.rows(
+        "SELECT [Item No_] AS item, SUM([Quantity]) AS quantity FROM nav.[Item Ledger Entry]"
+        " GROUP BY [Item No_] HAVING SUM([Quantity]) <> 0"
+    )
+    expected: dict[str, int] = {}
+    for item, quantity in found:
+        expected[item] = expected.get(item, 0) + quantity
+    assert {row["item"]: row["quantity"] for row in stock} == {item: left for item, left in expected.items() if left}
+
+
 # Starting and listing
+
+
+def test_a_place_has_one_open_count_at_a_time(count: Count, db: Database) -> None:
+    with pytest.raises(pymssql.Error, match="being counted already"):
+        db.run("EXEC cnt.StartCount N'S001', N'Ірина'")
+    db.run("EXEC cnt.CancelCount %d, N'Ірина'", count.no)
+    assert db.value("EXEC cnt.StartCount N'S001', N'Ірина'") > count.no
 
 
 @pytest.mark.parametrize("place", ["S009", "TRANSIT", ""])

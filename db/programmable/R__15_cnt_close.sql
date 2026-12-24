@@ -1,4 +1,5 @@
--- What a stock count comes to: the differences, and the items to count again.
+-- What a stock count comes to: the differences, the items to count again, and the end of it, which leaves lines for
+-- Navision's physical inventory journal.
 
 -- What was found and what the ledger said. An item that the ledger moved after somebody had scanned it has to be
 -- counted again, because nobody can tell whether the goods had moved as well.
@@ -170,5 +171,141 @@ BEGIN
             ROLLBACK TRANSACTION;
         THROW;
     END CATCH;
+END;
+GO
+
+-- Ends a count and writes its result down for good.
+CREATE OR ALTER PROCEDURE cnt.CloseCount
+    @StockCountId      int,
+    @ClosedBy          nvarchar(50),
+    @NotCountedIsZero  bit = 0  -- 1: what nobody scanned is gone. 0 stops here, in case a shelf was forgotten.
+AS
+BEGIN
+    SET NOCOUNT, XACT_ABORT ON;
+
+    DECLARE @Items nvarchar(1000), @Message nvarchar(2048);
+
+    CREATE TABLE #Result
+    (
+        ItemNo        nvarchar(20)    COLLATE DATABASE_DEFAULT NOT NULL,
+        VariantCode   nvarchar(10)    COLLATE DATABASE_DEFAULT NOT NULL,
+        BookQty       decimal(19, 5)  NOT NULL,
+        CountedQty    int             NULL,
+        MovedEntries  int             NOT NULL,
+        PRIMARY KEY (ItemNo, VariantCode)
+    );
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        -- Waits for scans that are being stored at this moment, and turns away those that come later.
+        UPDATE cnt.StockCount
+        SET Status = 'Closed', EndedAt = SYSUTCDATETIME(), EndedBy = @ClosedBy
+        WHERE StockCountId = @StockCountId AND Status = 'Open';
+        IF @@ROWCOUNT = 0
+        BEGIN;
+            THROW 57003, 'There is no such open count.', 1;
+        END;
+
+        INSERT INTO #Result (ItemNo, VariantCode, BookQty, CountedQty, MovedEntries)
+        SELECT ItemNo, VariantCode, BookQty, CountedQty, MovedEntries
+        FROM cnt.CountResult(@StockCountId)
+        OPTION (RECOMPILE, MAXDOP 4);
+
+        SELECT @Items = STRING_AGG(ItemNo, N', ') WITHIN GROUP (ORDER BY ItemNo)
+        FROM (SELECT DISTINCT TOP (10) ItemNo FROM #Result WHERE MovedEntries > 0 ORDER BY ItemNo) AS m;
+        IF @Items IS NOT NULL
+        BEGIN;
+            SET @Message = CONCAT(N'Goods were booked while they were being counted. Count them again: ', @Items);
+            THROW 57006, @Message, 1;
+        END;
+
+        SELECT @Items = STRING_AGG(ItemNo, N', ') WITHIN GROUP (ORDER BY ItemNo)
+        FROM (SELECT DISTINCT TOP (10) ItemNo FROM #Result WHERE CountedQty < 0 ORDER BY ItemNo) AS n;
+        IF @Items IS NOT NULL
+        BEGIN;
+            SET @Message = CONCAT(N'More was taken back than was counted. Count these again: ', @Items);
+            THROW 57007, @Message, 1;
+        END;
+
+        IF @NotCountedIsZero = 0 AND EXISTS (SELECT 1 FROM #Result WHERE CountedQty IS NULL)
+        BEGIN;
+            SET @Message = CONCAT(
+                N'Items in the books that nobody has scanned: ',
+                (SELECT COUNT(*) FROM #Result WHERE CountedQty IS NULL),
+                N'. Count them, or close the count with what is not counted taken for zero.'
+            );
+            THROW 57008, @Message, 1;
+        END;
+
+        INSERT INTO cnt.StockCountLine
+            (StockCountId, ItemNo, VariantCode, BookQty, CountedQty, WasScanned, UnitCost)
+        SELECT
+            @StockCountId,
+            r.ItemNo,
+            r.VariantCode,
+            r.BookQty,
+            COALESCE(r.CountedQty, 0),
+            IIF(r.CountedQty IS NULL, 0, 1),
+            COALESCE(i.[Unit Cost], 0)
+        FROM #Result AS r
+        LEFT JOIN nav.[Item] AS i ON i.[No_] = r.ItemNo;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0
+            ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
+GO
+
+-- Drops a count that should not have been started. Its scans stay in the table and lead to nothing.
+CREATE OR ALTER PROCEDURE cnt.CancelCount
+    @StockCountId  int,
+    @CancelledBy   nvarchar(50)
+AS
+BEGIN
+    SET NOCOUNT, XACT_ABORT ON;
+
+    UPDATE cnt.StockCount
+    SET Status = 'Cancelled', EndedAt = SYSUTCDATETIME(), EndedBy = @CancelledBy
+    WHERE StockCountId = @StockCountId AND Status = 'Open';
+    IF @@ROWCOUNT = 0
+    BEGIN;
+        THROW 57003, 'There is no such open count.', 1;
+    END;
+END;
+GO
+
+-- The differences of a closed count as lines for Navision's physical inventory journal. Posting them there corrects
+-- the ledger; nothing here does.
+CREATE OR ALTER PROCEDURE cnt.ListJournalLines
+    @StockCountId  int
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM cnt.StockCount WHERE StockCountId = @StockCountId AND Status = 'Closed')
+    BEGIN;
+        THROW 57009, 'Close the count first.', 1;
+    END;
+
+    SELECT
+        CAST(c.EndedAt AS date) AS PostingDate,
+        CONCAT(N'COUNT', RIGHT(CONCAT(N'00000', c.StockCountId), 6)) AS DocumentNo,
+        l.ItemNo,
+        l.VariantCode,
+        c.LocationCode,
+        CASE WHEN l.DifferenceQty > 0 THEN 2 ELSE 3 END AS EntryType,  -- positive and negative adjustment
+        ABS(l.DifferenceQty) AS Quantity,
+        l.BookQty AS QtyCalculated,
+        l.CountedQty AS QtyPhysInventory,
+        l.UnitCost
+    FROM cnt.StockCountLine AS l
+    INNER JOIN cnt.StockCount AS c ON c.StockCountId = l.StockCountId
+    WHERE l.StockCountId = @StockCountId AND l.DifferenceQty <> 0
+    ORDER BY l.ItemNo, l.VariantCode;
 END;
 GO
