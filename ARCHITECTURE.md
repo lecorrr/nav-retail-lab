@@ -1,6 +1,22 @@
 # Architecture
 
-Two SQL Server databases: `nav_lab` holds the company, and `nav_admin` looks after it.
+Two SQL Server databases: `nav_lab` holds the company, and `nav_admin` looks after it. Around them are an app that
+counts stores and an extension for Business Central.
+
+## What must never happen
+
+| | What prevents it |
+|---|---|
+| Something other than Navision's posting changes a ledger | No procedure outside `sim` writes to Navision's tables, and no login may |
+| A store is sent the same goods twice | A released proposal counts as on its way. Its orders are created once, in one transaction, under a lock |
+| A scan is lost, or counted twice | It is on the disk before the app shows it, and the app sends it until it gets an answer. The database keeps one scan for each id |
+| A stock count hides that goods moved in the meantime | Every scan says up to which ledger entry the app knew. A count with later entries does not close |
+| Damage to a ledger stays unnoticed | `ops.CheckLedgers` looks for it every night, and ends with an error when it finds any |
+| A backup turns out to be useless on the day it is needed | Each is read back at once, and every week one is restored and has to prove itself |
+
+A test stands behind each of them.
+
+## The parts
 
 In `nav_lab` everything of Navision's sits in `dbo`, everything of the lab's in schemas of its own, and a thin
 layer between the two is the only place that knows the company's name.
@@ -11,8 +27,12 @@ flowchart LR
     dbo[("dbo<br>Navision tables, keys, SIFT views")] --> nav["nav<br>company layer"]
     nav --> rpt["rpt<br>reports"]
     nav --> repl["repl<br>replenishment"]
+    nav --> cnt["cnt<br>stock counts"]
     nav --> ops["ops<br>ledger checks"]
     nav --> old["old<br>the reports as they were"]
+    cnt <--> app["stocktaking/<br>the app in the stores"]
+    repl <--> tool["send_proposals.py"]
+    tool <--> bc["Business Central<br>with the extension"]
     agent["SQL Server Agent"] --> admin["nav_admin<br>backups, restores, maintenance"]
     agent --> ops
     admin --> files[("/backup")]
@@ -21,32 +41,72 @@ flowchart LR
 | Schema | What it holds | May read | May write |
 |---|---|---|---|
 | `dbo` | Navision's tables, in Navision's form | | |
-| `nav` | A synonym per Navision table, a view over the SIFT totals | `dbo` | nothing |
+| `nav` | A synonym per Navision table, views over the SIFT totals | `dbo` | nothing |
 | `rpt` | Reports, one procedure each | `nav` | nothing |
-| `repl` | Replenishment proposals and the procedure that makes them | `nav`, `util` | `repl` |
+| `repl` | Replenishment proposals, from the calculation to the numbers of their orders | `nav`, `util` | `repl` |
+| `cnt` | Stock counts: scans as they came in, recounts, and the result | `nav` | `cnt` |
 | `ops` | Checks on the ledgers, where the time goes, and the marks that a restore drill leaves | `nav` | nothing |
 | `old` | The reports as they used to be written, and the comparison with `rpt` | `nav`, `rpt`, `sim` | nothing |
-| `sim` | Stands in for Navision's posting code and fills the company with trade | `nav`, `util` | `nav`, `sim` |
+| `sim` | Stands in for Navision's posting code, fills the company with trade, and brings the orders back from Business Central | `nav`, `repl`, `util` | `nav`, `sim` |
 | `util` | A table of numbers | | |
 
 | Login | May | Used by |
 |---|---|---|
 | `nav_reports` | run the reports | `make stock`, `make turnover`, `make card` and so on |
-| `nav_planner` | calculate and read proposals | `make proposal` |
+| `nav_planner` | calculate, read, release and cancel proposals, and record their orders | `make proposal`, `make release`, `send_proposals.py` |
+| `nav_counter` | record scans, and nothing that tells what the books say | `make count` |
+| `nav_supervisor` | everything in a stock count | `make count ROLE=supervisor` |
 | `nav_operator` | check the ledgers, see what is slow, start the jobs and see how they ended, read the deadlock report | `make verify`, `make slow`, `make jobs` and so on |
-| `sa` | everything | setting up, loading, restoring, comparing |
+| `sa` | everything | setting up, loading, restoring, comparing, `make transfer` |
 
-None of the first three can read a table or make a backup of their own.
+None of the first five can read a table or make a backup of their own.
 
 `tests/test_conventions.py` fails when a file outside the company layer names the company, or when
 anything but `sim` writes to a Navision table.
 
+## When something fails
+
+| What | What happens | What to do |
+|---|---|---|
+| The network between a store and the server | Counting goes on, and the scans are sent later | Nothing |
+| The app, or its computer | Every scan that was shown is in its file | Open the count again on that computer |
+| Business Central, or the program that takes proposals there | The proposal stays released. Whatever had been done is found again | `make transfer` again |
+| A line of a proposal: an item is blocked, a route is missing | No order is created, and the message names every such line | Correct them, then `make transfer` again |
+| A calculation, half way | Nothing has changed | Run it again |
+| A scheduled job | `make jobs` shows why and ends with an error. Nobody is told by mail | [docs/administration.md](docs/administration.md) |
+| Somebody deletes the wrong thing, or the data is gone | At most 15 minutes are lost | [docs/administration.md](docs/administration.md) |
+| The database is restored to a moment in the middle of a count | The scans after that moment are gone, and the apps take them for stored | Cancel the count and start a new one |
+
 ## Decisions
 
-**Navision's tables are read, never written.** On a real system the ledgers belong to the
-application: it numbers entries, applies them to each other and keeps the general ledger in step.
-A procedure that wrote to them would skip all of that. So the replenishment leaves a proposal in its
-own tables, and creating the transfer orders is left to code inside Navision.
+**Navision's tables are read, never written.** On a real system the ledgers belong to the application: it numbers
+entries, applies them to each other and keeps the general ledger in step. A procedure that wrote to them would skip all
+of that. So the replenishment leaves a proposal in its own tables, and the transfer orders are created by code inside
+Business Central. The differences of a stock count go into a file for Navision's journal. The price is a step more, and
+a program that carries things over.
+
+**A scan is written down once and never changed.** What was counted is the sum of the scans. A mistake is taken back by
+a scan with a negative quantity, and a recount leaves the older ones out. So it can always be said who counted what and
+when, and the same scans can be sent again without harm. The price is a sum over all scans for every list of
+differences.
+
+**The ledger's entry numbers tell the order of things, not clocks.** The clocks of twenty computers do not agree, and a
+scan can arrive hours late. The number of the newest entry says exactly what the app could know. This relies on Navision
+numbering its entries one posting after another.
+
+**The app calls procedures and nothing else.** Rights, locks and rules are in one place, and a test of a procedure
+covers every app. The price is that app and procedures have to change together. One test calls each of them from
+Pascal.
+
+**The program between the databases keeps no notes.** It asks both sides what is there and does the next step. A program
+with notes of its own would have to be right about them after every crash. The price is a few more requests.
+
+**The extension keeps the proposal in tables of its own.** The planners see where an order came from, all lines can be
+checked before the first order, and a number that comes twice is refused by the primary key.
+
+**Business Central on Linux, from a community project.** Microsoft ships it for Windows only, and without a server to
+run on, the extension would be untested. The price is 10 GB of disk, and a version that Microsoft replaces every month.
+It is apart from the rest: the lab works without it.
 
 **One place for the company name.** Navision puts the company in every table name
 (`Lab Retail$Item`). Synonyms in `nav` hide it, so the procedures work for another company once
@@ -57,10 +117,10 @@ own tables, and creating the transfer orders is left to code inside Navision.
 Nothing in `nav_lab` uses syntax newer than that; `nav_admin` belongs to the server and needs 2022. The
 container is pinned to an exact build; the comments in `compose.yaml` say why it is not the newest.
 
-**One core per query by default.** Microsoft's
-[advice for Navision](https://learn.microsoft.com/en-us/previous-versions/dynamicsnav-2018-developer/installation-considerations-for-microsoft-sql-server)
-is a maximum degree of parallelism of 1, because its own queries are many and short. The reports and
-the replenishment scan whole ledgers, so those statements ask for four with a hint.
+**One core per query by default.** Microsoft's [advice for
+Navision](https://learn.microsoft.com/en-us/previous-versions/dynamicsnav-2018-developer/installation-considerations-for-microsoft-sql-server)
+is a maximum degree of parallelism of 1, because its own queries are many and short. The reports and the replenishment
+scan whole ledgers, so those statements ask for four with a hint.
 
 **Row versions for reports.** With `READ_COMMITTED_SNAPSHOT` on, a report neither waits for posting
 nor holds it up, and needs no `NOLOCK`, which can read entries twice or miss them.
@@ -107,3 +167,4 @@ that can be read in a sitting are.
 | 54001 to 54099 | `ops` |
 | 55001 to 55099 | `nav_admin` |
 | 56001 to 56099 | `old` |
+| 57001 to 57099 | `cnt` |
