@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import threading
 import uuid
+from typing import Any
 
 import pymssql
 import pytest
@@ -52,6 +53,16 @@ class Count:
     def scan(self, item: str = "1001", quantity: int = 1) -> None:
         assert self.send(self.make(item, quantity)) == ["stored"]
 
+    def recount(self, item: str = "1001") -> None:
+        self.db.run("EXEC cnt.RecountItem %d, %s, N'', N'Ірина'", self.no, item)
+
+    def differences(self) -> dict[str, tuple[Any, ...]]:
+        """What the supervisor sees: books, counted, difference and state, by item."""
+        return {
+            row["ItemNo"]: (row["BookQty"], row["CountedQty"], row["DifferenceQty"], row["State"])
+            for row in self.db.rows("EXEC cnt.ListDifferences %d", self.no)
+        }
+
 
 @pytest.fixture
 def store(company: Company) -> Company:
@@ -68,7 +79,40 @@ def count(store: Company, db: Database) -> Count:
     return Count(db, store, db.value("EXEC cnt.StartCount N'S001', N'Ірина'"))
 
 
+def test_missing_and_surplus_goods_are_found(count: Count) -> None:
+    count.scan("1001", 7)
+    count.scan("1002", 2)
+    assert count.differences() == {"1001": (10, 7, -3, "counted"), "1002": (0, 2, 2, "counted")}
+
+
+def test_the_dearest_difference_comes_first(count: Count, db: Database) -> None:
+    db.run("UPDATE nav.[Item] SET [Unit Cost] = CASE [No_] WHEN N'1001' THEN 5 ELSE 100 END")
+    count.scan("1001", 7)
+    count.scan("1002", 1)
+    rows = db.rows("EXEC cnt.ListDifferences %d", count.no)
+    assert [(row["ItemNo"], row["DifferenceCost"]) for row in rows] == [("1002", 100), ("1001", -15)]
+
+
+def test_only_the_store_that_is_counted_matters(count: Count) -> None:
+    count.company.post("S002", 50, DAY)
+    count.scan(quantity=10)
+    assert count.differences() == {}
+
+
+def test_a_mistake_is_taken_back_with_a_negative_quantity(count: Count) -> None:
+    count.scan(quantity=12)
+    count.scan(quantity=-2)
+    assert count.differences() == {}
+
+
 # Scans that are sent twice, late or badly
+
+
+def test_a_scan_sent_twice_is_stored_once(count: Count) -> None:
+    scan = count.make(quantity=10)
+    assert count.send(scan) == ["stored"]
+    assert count.send(scan, scan) == ["stored", "stored"]
+    assert count.differences() == {}
 
 
 def send_at_once(parcels: list[tuple[int, list[list[dict[str, object]]]]]) -> list[pymssql.Error]:
@@ -154,6 +198,91 @@ def test_whatever_stands_where_a_scan_should_be_gets_an_answer(count: Count) -> 
 def test_scans_have_to_be_a_json_array(count: Count, db: Database, scans: str | None) -> None:
     with pytest.raises(pymssql.Error, match="have to be a JSON array"):
         db.run("EXEC cnt.RecordScans %d, %s", count.no, scans)
+
+
+# Goods that move while people count
+
+
+def test_goods_booked_before_the_app_last_heard_from_the_server_are_in_the_books(count: Count) -> None:
+    count.company.post("S001", 5, DAY)
+    count.listen()
+    count.scan(quantity=15)
+    assert count.differences() == {}
+
+
+def test_a_scan_that_arrives_late_does_not_hide_that_the_goods_moved(count: Count) -> None:
+    made_offline = count.make(quantity=10)
+    count.company.post("S001", -1, DAY)
+    assert count.send(made_offline) == ["stored"]
+    assert count.differences() == {"1001": (10, 10, 0, "moved")}
+
+
+def test_goods_that_move_in_and_out_again_count_as_moved(count: Count) -> None:
+    count.scan(quantity=10)
+    count.company.post("S001", -1, DAY)
+    count.company.post("S001", 1, DAY, entry_type=1)
+    assert count.differences() == {"1001": (10, 10, 0, "moved")}
+
+
+def test_trade_in_other_items_and_stores_changes_nothing(count: Count) -> None:
+    count.scan(quantity=10)
+    count.company.post("S002", 5, DAY)
+    count.company.post("S001", 5, DAY, item="1002")
+    assert count.differences() == {"1002": (5, None, None, "not counted")}
+
+
+def test_an_app_that_knows_more_than_the_server_is_not_believed(count: Count) -> None:
+    # As after the database was restored to an earlier moment.
+    assert count.send(count.make(quantity=10, ledgerEntryNo=10**6, recountNo=10**6)) == ["stored"]
+    count.company.post("S001", -1, DAY)
+    assert count.differences() == {"1001": (10, 10, 0, "moved")}
+    count.recount()
+    assert count.differences() == {"1001": (9, None, None, "not counted")}
+
+
+# Counting again
+
+
+def test_a_recount_replaces_the_earlier_scans(count: Count, db: Database) -> None:
+    count.scan(quantity=3)
+    count.recount()
+    state = count.listen()
+    asked = {"ItemNo": "1001", "VariantCode": "", "Description": "Item 1001", "RecountNo": state["RecountNo"]}
+    assert db.rows("EXEC cnt.ListRecounts %d", count.no) == [asked | {"IsWaiting": True}]
+    count.scan(quantity=10)
+    assert db.rows("EXEC cnt.ListRecounts %d", count.no) == [asked | {"IsWaiting": False}]
+    assert count.differences() == {}
+    assert db.value("SELECT COUNT(*) FROM cnt.Scan") == 2
+
+
+def test_a_scan_from_before_the_recount_does_not_count_however_late_it_comes(count: Count) -> None:
+    made_offline = count.make(quantity=10)
+    count.recount()
+    count.listen()
+    count.scan(quantity=10)
+    assert count.send(made_offline) == ["stored"]
+    assert count.differences() == {}
+
+
+def test_a_recount_of_one_item_leaves_the_others_alone(count: Count) -> None:
+    count.scan("1001", 10)
+    count.scan("1002", 1)
+    count.recount("1002")
+    assert count.differences() == {}
+
+
+def test_recounts_are_asked_for_one_after_the_other(count: Count, second_connection: Database) -> None:
+    """An app asks for what is newer than the last one it heard of, so a lower number must not appear after a higher."""
+    second_connection.run("BEGIN TRANSACTION")
+    second_connection.run("EXEC cnt.RecountItem %d, N'1001', N'', N'Ірина'", count.no)
+    count.db.run("SET LOCK_TIMEOUT 200")
+    with pytest.raises(pymssql.Error, match="Lock request time out"):
+        count.recount("1002")
+
+
+def test_only_known_items_are_counted_again(count: Count) -> None:
+    with pytest.raises(pymssql.Error, match="no such item"):
+        count.recount("9999")
 
 
 quantities = st.lists(st.tuples(st.sampled_from(["1001", "1002"]), st.integers(0, 50)), max_size=6)
