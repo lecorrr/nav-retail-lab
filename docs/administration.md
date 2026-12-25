@@ -136,7 +136,8 @@ waits at the door and not half way through. Code of your own that posts several 
 The container may use 2.5 GB, everything included, and is stopped if it goes beyond. It has no swap. SQL Server
 sees the limit and keeps to 80% of it by itself, which is 2 GB.
 
-This is the most it used, with everything the lab does from loading the company to the restore drill:
+This is the most it used in version 0.2, with everything the lab did from loading the company to the restore drill.
+Since then loading also makes the general ledger, which takes longer and not more memory.
 
 | Limit | `small`, 4 threads | `small`, 24 threads | `full`, 4 threads | `full`, 24 threads |
 |---|---|---|---|---|
@@ -147,7 +148,7 @@ This is the most it used, with everything the lab does from loading the company 
 | **2.5 GB** | 1,815 MB | 1,950 MB | | 2,058 MB |
 | 5 GB | 2,148 MB | 2,468 MB | 4,026 MB | |
 
-For `small` alone 2 GB is enough: it loads in about 90 seconds on 24 threads with 2, 2.5 and 5 GB alike. `full` is
+For `small` alone 2 GB is enough: it loaded in about 90 seconds on 24 threads with 2, 2.5 and 5 GB alike. `full` is
 why the limit is higher. On 4 threads it left only 100 MB of the 2 GB free. On 24 threads it took 34 minutes to load
 instead of 25, though that was on two different machines.
 
@@ -161,8 +162,8 @@ SQL_MEMORY_LIMIT_MB=2048
 
 | | `small` | `full` |
 |---|---|---|
-| The database | 1.3 GB | 15 GB |
-| A full backup | 84 MB | 2 GB |
+| The database | 1.6 GB | 18 GB |
+| A full backup | 96 MB | 2.3 GB |
 | The log backups of two weeks without a pause | 40 MB | the same, and more when there is trade |
 
 Three full backups are kept, and a fourth while a new one is written. The restore drill needs room for a second copy

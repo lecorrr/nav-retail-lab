@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.0 (2026-12-25)
+
+- `make month` turns the reports on a month into an Excel workbook and a web page, both in Ukrainian and from the same
+  figures. `docs/month.md` explains them. The reports are commands of their own as well:
+  - `make margin` divides a change in margin among price, cost, quantity, new goods and gone goods.
+  - `make abc` gives every item its letters, by what it brings in and by how evenly it sells apart from its season.
+    `make matrix` shows the nine classes together.
+  - `make aged` says how long the stock has been in the company, however often it was moved, and `make oldest` lists
+    what has been there for too long.
+- The simulated company has a general ledger, and `make post-cost` takes the cost of the goods there, as Navision's
+  batch job does. `make reconcile` compares the value of the stock with it, and `make causes` says what makes them
+  differ. `docs/general-ledger.md` has the rest.
+- `make verify` finds entries out of balance, and cost that is called posted and is not, or that nobody will ever post.
+- `make bc-test` compares the entries and the reconciliation with those of Business Central's own code.
+- `nav_lab` allows snapshot isolation. The month is read in one, so that all its figures are from the same moment.
+- A company that is loaded already gets its general ledger with `make up`, week by week. That takes half a minute for
+  `small` and six minutes for `full`. After an interruption the next `make up` goes on from there.
+
 ## 0.5.0 (2026-12-25)
 
 - `price.BestPrice` says what something costs for a customer, a day and a quantity, by the rule of Navision's codeunit

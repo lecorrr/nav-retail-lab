@@ -12,6 +12,8 @@ counts stores and an extension for Business Central.
 | A customer pays another price than he was shown | An order carries the amount of each line, and is refused when the price is another by then |
 | A store is sent the same goods twice | A released proposal counts as on its way. Its orders are created once, in one transaction, under a lock |
 | A scan is lost, or counted twice | It is on the disk before the app shows it, and the app sends it until it gets an answer. The database keeps one scan for each id |
+| The stock and the general ledger differ, and nobody can say why | `rpt.LedgerDifferences` divides the difference among five causes, and nothing is left over |
+| One figure of a report contradicts another | The month is read in one snapshot, however long it takes |
 | A stock count hides that goods moved in the meantime | Every scan says up to which ledger entry the app knew. A count with later entries does not close |
 | Damage to a ledger stays unnoticed | `ops.CheckLedgers` looks for it every night, and ends with an error when it finds any |
 | A backup turns out to be useless on the day it is needed | Each is read back at once, and every week one is restored and has to prove itself |
@@ -37,6 +39,7 @@ flowchart LR
     stock <--> web
     web <--> shop["the web shop"]
     nav --> cnt["cnt<br>stock counts"]
+    rpt --> month["reports/<br>the month as a workbook and a page"]
     nav --> ops["ops<br>ledger checks"]
     nav --> old["old<br>the reports as they were"]
     cnt <--> app["stocktaking/<br>the app in the stores"]
@@ -60,18 +63,18 @@ flowchart LR
 | `cnt` | Stock counts: scans as they came in, recounts, and the result | `nav` | `cnt` |
 | `ops` | Checks on the ledgers, where the time goes, and the marks that a restore drill leaves | `nav` | nothing |
 | `old` | The reports as they used to be written, and the comparison with `rpt` | `nav`, `rpt`, `sim` | nothing |
-| `sim` | Stands in for Navision's posting code, fills the company with trade and prices, and brings the orders back from Business Central | `nav`, `repl`, `web`, `util` | `nav`, `sim`, and which places serve web orders |
+| `sim` | Stands in for Navision's posting code, up to the general ledger, fills the company with trade and prices, and brings the orders back from Business Central | `nav`, `repl`, `web`, `util` | `nav`, `sim`, and which places serve web orders |
 | `util` | A table of numbers, and the time in Kyiv | | |
 
 | Login | May | Used by |
 |---|---|---|
-| `nav_reports` | run the reports | `make stock`, `make turnover`, `make tags` and so on |
+| `nav_reports` | run the reports | `make stock`, `make tags`, `make month` and so on |
 | `nav_webshop` | see prices and what can be ordered; quote, place, look at and cancel orders | `make rush` |
 | `nav_planner` | calculate, read, release and cancel proposals, and record their orders | `make proposal`, `make release`, `send_proposals.py` |
 | `nav_counter` | record scans, and nothing that tells what the books say | `make count` |
 | `nav_supervisor` | everything in a stock count | `make count ROLE=supervisor` |
 | `nav_operator` | check the ledgers, see what is slow, start the jobs and see how they ended, read the deadlock report | `make verify`, `make slow`, `make jobs` and so on |
-| `sa` | everything | setting up, loading, restoring, comparing, `make transfer` |
+| `sa` | everything | setting up, loading, restoring, comparing, `make transfer`, `make post-cost` |
 
 None of the first six can read a table or make a backup of their own.
 
@@ -89,6 +92,7 @@ anything but `sim` writes to a Navision table.
 | The answer to a web order gets lost | It was placed or it was not | The shop sends it again. It is placed once, and the answer is the same |
 | Goods that were promised are gone: sold at the till, or never found | The order stays open | `make at-risk` names it, and whose turn it was |
 | The job that settles web orders | Goods that have gone out count as reserved as well, so less is offered than there is | `make jobs`, then [docs/administration.md](docs/administration.md) |
+| The job that takes cost into the general ledger | The cost waits, and nothing is posted by half. `make reconcile` shows it as not posted | `make post-cost` |
 | A calculation, half way | Nothing has changed | Run it again |
 | A scheduled job | `make jobs` shows why and ends with an error. Nobody is told by mail | [docs/administration.md](docs/administration.md) |
 | Somebody deletes the wrong thing, or the data is gone | At most 15 minutes are lost | [docs/administration.md](docs/administration.md) |
@@ -131,6 +135,27 @@ another price comes back as a row that says so. A place that does not exist or a
 **The web shop keeps a copy of prices and stock.** Its pages need no answer from this server, and every five minutes it
 asks for what is new. The price is that a page can be wrong for five minutes. The order is not, because it is checked
 again.
+
+**A difference is traced, not guessed.** Navision tries one cause after another and names the first that fits. Here
+every posting is followed back to the goods behind it: when they moved, where, and the account that they belong to
+today. So each cause has its amount, and the causes add up. The price is that every posting ever made is read, which
+takes a minute for eleven million value entries.
+
+**Goods get old in the company, not in a place.** The age of the stock goes back through every transfer to the purchase.
+Otherwise the warehouse would make old goods new by sending them to a store. The price is a report that takes longer
+than any other, and that relies on ledgers which are in order.
+
+**The month is read in one snapshot.** `READ_COMMITTED_SNAPSHOT` gives every statement a moment of its own. A dozen
+reports one after another would be of a dozen moments, and the sales of one sheet would not be those of the next. So the
+program asks for snapshot isolation. The price is that `tempdb` keeps what is changed in the meantime.
+
+**The workbook has formulas, and their results with them.** Totals follow the filters, and everybody can see where a
+figure comes from. A preview in a mail or on a phone does not calculate, so the program writes the results as well. The
+price is that everything is worked out twice. A test compares the two.
+
+**The page is one file.** Its styles, its script and its figures are inside, and it forbids the browser to load
+anything else or to run another script. So it can go by mail and be kept for years. The price is a quarter of a
+megabyte, and that only the items that matter most are in it.
 
 **The app calls procedures and nothing else.** Rights, locks and rules are in one place, and a test of a procedure
 covers every app. The price is that app and procedures have to change together. One test calls each of them from

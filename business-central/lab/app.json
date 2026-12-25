@@ -2,7 +2,7 @@
   "id": "f2e7b14e-04ca-429b-9af8-5bb2dff69639",
   "name": "Lab Master Data",
   "publisher": "lecorrr",
-  "version": "0.5.0.0",
+  "version": "0.6.0.0",
   "brief": "Gives the demo company the stores and items of the lab.",
   "description": "For the lab only: a real company has its stores and items. Never install it anywhere else.",
   "url": "https://github.com/lecorrr/nav-retail-lab",

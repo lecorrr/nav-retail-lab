@@ -4,9 +4,9 @@
 [![Business Central](https://github.com/lecorrr/nav-retail-lab/actions/workflows/business-central.yml/badge.svg)](https://github.com/lecorrr/nav-retail-lab/actions/workflows/business-central.yml)
 
 A chain of 40 children's stores on a Navision-style SQL Server database, and what a company like that needs around its
-ERP. T-SQL says what to send to which store, what everything costs, how fast the stock turns and whether the ledgers are
-sound, and it keeps goods for web orders. People count a store with an app, and an extension creates the transfer orders
-in Business Central.
+ERP. T-SQL says what to send to which store, what everything costs, what changed the margin and whether the books
+agree, and it keeps goods for web orders. People count a store with an app, an extension creates the transfer orders in
+Business Central, and a month ends with an Excel workbook and a web page.
 
 [Українською](README.uk.md)
 
@@ -71,6 +71,29 @@ once, each with a bar code scanner. Its windows are in Ukrainian.
 
 [docs/stocktaking.md](docs/stocktaking.md) says how a count goes, and what happens when something goes wrong.
 
+**The month**, `make month`. The reports on a month as an Excel workbook and as a web page, both in Ukrainian and from
+the same figures.
+
+![The page about November](docs/images/month.png)
+
+- A change in margin is divided among price, cost, quantity, new goods and gone goods. The parts add up to the kopeck,
+  for the chain and for every store and item.
+- Every item has two letters: ABC for what it brings in, XYZ for how evenly it sells. The season is taken out first.
+  Otherwise every toy would be unsteady because of December.
+- Goods keep their age when the warehouse sends them to a store. In Navision's own report they are new again.
+- All figures are from one moment, however long the reports run.
+
+[docs/month.md](docs/month.md) explains how to read it.
+
+**Stock against the general ledger**, `rpt.StockAgainstLedger`. When the value of the stock and its accounts differ,
+this says why, and how much each cause makes: not posted yet, posted on another day, on another account, or by hand.
+
+- `make reconcile` and `make causes` find the four mistakes that the simulated company has made.
+- Microsoft's code in a running Business Central gets the same movements. It makes the same entries and finds the same
+  difference.
+
+[docs/general-ledger.md](docs/general-ledger.md) says what each cause means, and what to do about it.
+
 **Reports.** `rpt.StockOnDate` shows stock and its cost at the end of any day. `rpt.StockTurnover` gives
 turns, days of stock and margin per category, from the average of every day and not of the two ends.
 `rpt.StockSheet` has what came, went and was left in a period, `rpt.ItemCard` every movement of an item with the
@@ -93,8 +116,9 @@ each, what helped and what did not.
 
 **Ledger checks**, `ops.CheckLedgers`. Without constraints a ledger can break in silence. This finds
 negative stock, open quantities that do not add up, entries without value and value without an entry,
-value without stock, transfers that lose goods, and entries of items that no longer exist.
-`ops.SlowStatements` next to it says where the time goes, from Query Store.
+value without stock, transfers that lose goods, entries of items that no longer exist, and cost that never
+got into the general ledger or got there with another amount. `ops.SlowStatements` next to it says where the
+time goes, from Query Store.
 
 **Administration**, in a database of its own, `nav_admin`, run by SQL Server Agent.
 
@@ -116,7 +140,7 @@ seasons, promotions, late vendors and empty shelves. The same seed gives the sam
 | `small` | 10 | 300 | 52 | about 450,000 |
 | `full` | 40 | 1,000 | 104 | about 11 million |
 
-Loading `small` takes about two minutes and 1.3 GB of disk, and `full` about half an hour and 15 GB.
+Loading `small` takes about two minutes and 1.6 GB of disk, and `full` about half an hour and 18 GB.
 
 ## Run it
 
@@ -129,6 +153,8 @@ make up
 make load SCALE=small
 make verify
 make turnover
+make month
+make reconcile
 make tags
 make rush
 make proposal
@@ -138,10 +164,10 @@ make drill
 make jobs
 ```
 
-`make` alone lists every command. SQL Server does not start with the computer: after a reboot, `make up`
-brings it back with its data. To connect with another client: user `sa`, the password is in `.env`, and
-the server's certificate is self-signed. SQL Server runs as the free Developer edition, which is not for
-production, and starting the container accepts Microsoft's licence terms for it.
+`make month` writes its two files to `reports/months`. `make` alone lists every command. SQL Server does not start with
+the computer: after a reboot, `make up` brings it back with its data. To connect with another client: user `sa`, the
+password is in `.env`, and the server's certificate is self-signed. SQL Server runs as the free Developer edition,
+which is not for production, and starting the container accepts Microsoft's licence terms for it.
 
 The app and the extension come on top, and the rest works without them. The app takes `sudo apt install lazarus tdsodbc`
 on Ubuntu 26.04:
@@ -164,16 +190,18 @@ make bc-down
 
 `make check` runs sqlfluff, ruff and strict mypy, then the tests against a real SQL Server. `make app-test` tests the
 app, and `make bc-test` the extension inside Business Central. CI runs all three, the last one when something that it
-depends on has changed. It also loads the `small` company, checks its ledgers, sends 200 customers after the last
-pieces of five items, compares the old reports with the new ones and runs the scheduled jobs. At the end it deletes the
-volume with the data and brings the company back from the backup files alone.
+depends on has changed. It also loads the `small` company, checks its ledgers, makes the files of a month, sends 200
+customers after the last pieces of five items, compares the old reports with the new ones and runs the scheduled jobs.
+At the end it deletes the volume with the data and brings the company back from the backup files alone. The files of
+the month can be downloaded from every run.
 
-Every rule of the replenishment has a test of its own, and a property test looks for a chain that would make
-the warehouse give away more than it has. Another does the same for web orders, and many connections order the same
-goods at once. The reports are compared with ledgers worked out by hand, and with the
-old ones on random ledgers. Backups are restored to moments before and after each other, deadlocks are provoked, and
-every login tries what it must not do. The app is worked by keyboard while its connection is cut and its process
-killed, and the program that takes proposals to Business Central is stopped after each of its calls.
+Every rule of the replenishment has a test of its own, and a property test looks for a chain that would make the
+warehouse give away more than it has. Another does the same for web orders, and many connections order the same goods
+at once. The reports are compared with ledgers worked out by hand, and with the old ones on random ledgers. Books in
+which anything may go wrong, in any order, have to be explained to the kopeck. Every formula of the workbook is worked
+out again. Backups are restored to moments before and after each other, deadlocks are provoked, and every login tries
+what it must not do. The app is worked by keyboard while its connection is cut and its process killed, and the program
+that takes proposals to Business Central is stopped after each of its calls.
 
 ## Layout
 
@@ -183,10 +211,12 @@ db/migrations/    tables, applied once and in order
 db/programmable/  procedures, functions and views, applied again when they change
 db/admin/         the same two for nav_admin: backups, restores, maintenance, jobs, deadlocks
 stocktaking/      the app for counting a store, in Object Pascal, with its unit tests
+reports/          the month as an Excel workbook and a web page, in Python
 webshop/          a web shop reduced to its orders, for make rush
 business-central/ the extension in AL, its tests, and the program that takes proposals there
 tests/            pytest, with a small Navision company to fill by hand
-docs/             guides: prices, web orders, counting, Business Central, administration, tuning, Navision's tables
+docs/             guides: the month, the general ledger, prices, web orders, counting, Business Central,
+                  administration, tuning, Navision's tables
 ```
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the schemas, who may write where, and the decisions behind them.

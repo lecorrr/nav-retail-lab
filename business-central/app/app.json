@@ -2,7 +2,7 @@
   "id": "4fd9cb9a-5a4e-4c1a-b9cc-74cf132db480",
   "name": "Replenishment Proposals",
   "publisher": "lecorrr",
-  "version": "0.5.0.0",
+  "version": "0.6.0.0",
   "brief": "Turns a replenishment proposal into transfer orders.",
   "description": "Takes a proposal that was calculated and released outside Business Central, and creates a transfer order for each store.",
   "url": "https://github.com/lecorrr/nav-retail-lab",
