@@ -14,6 +14,10 @@ ALTER DATABASE [$(DatabaseName)] SET COMPATIBILITY_LEVEL = 140;
 IF (SELECT is_read_committed_snapshot_on FROM sys.databases WHERE name = N'$(DatabaseName)') = 0
     ALTER DATABASE [$(DatabaseName)] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
 
+-- Lets a program read several reports as of one moment, as the monthly report does.
+IF (SELECT snapshot_isolation_state FROM sys.databases WHERE name = N'$(DatabaseName)') = 0
+    ALTER DATABASE [$(DatabaseName)] SET ALLOW_SNAPSHOT_ISOLATION ON;
+
 -- Keeps the log until it is backed up, so the database can be restored to any moment. The first full backup
 -- starts that; until then SQL Server empties the log by itself.
 ALTER DATABASE [$(DatabaseName)] SET RECOVERY FULL;

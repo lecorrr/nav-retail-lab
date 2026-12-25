@@ -37,8 +37,8 @@ ignore = ["DTZ001", "PLR2004", "RUF001", "RUF002", "RUF003", "S101", "S608"]
 
 [tool.mypy]
 strict = true
-files = ["tests", "business-central/tools", "webshop"]
-mypy_path = "tests:business-central/tools:webshop"
+files = ["tests", "business-central/tools", "reports", "webshop"]
+mypy_path = "tests:business-central/tools:reports:webshop"
 
 [[tool.mypy.overrides]]
 module = "pymssql"
@@ -47,5 +47,5 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
 testpaths = ["tests"]
-pythonpath = ["business-central/tools", "webshop"]
+pythonpath = ["business-central/tools", "reports", "webshop"]
 filterwarnings = ["error"]

@@ -1,3 +1,15 @@
+-- The last day that has sales. A report on a month that is not over yet goes up to this day.
+CREATE OR ALTER PROCEDURE rpt.LastDayOfSales
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT CAST(MAX([Posting Date]) AS date) AS LastDay
+    FROM nav.[Value Entry Totals]
+    WHERE [Item Ledger Entry Type] = 1;
+END;
+GO
+
 -- What sold best in each store in a period, by sales without VAT. Items with equal sales share a place.
 CREATE OR ALTER PROCEDURE rpt.BestSellers
     @FromDate      date,
