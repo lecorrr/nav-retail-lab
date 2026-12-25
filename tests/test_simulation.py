@@ -229,7 +229,7 @@ def test_the_age_reports_have_all_the_stock_there_is(tiny: Database, on: dt.date
     assert oldest <= (on - dt.date(2026, 9, 23)).days
 
 
-def test_the_margin_report_has_all_the_sales_there_are(tiny: Database) -> None:
+def test_margin_and_classes_have_all_the_sales_there_are(tiny: Database) -> None:
     [sold] = tiny.rows(
         "SELECT SUM([Sales Amount (Actual)]) AS sales, SUM([Sales Amount (Actual)] + [Cost Amount (Actual)]) AS margin"
         " FROM nav.[Value Entry]"
@@ -239,6 +239,9 @@ def test_the_margin_report_has_all_the_sales_there_are(tiny: Database) -> None:
         rows = tiny.rows("EXEC rpt.MarginChange '20261026', '20261220', @By = %s", by)
         assert sum(row["SalesNow"] for row in rows) == sold["sales"]
         assert sum(row["MarginNow"] for row in rows) == sold["margin"]
+    classes = tiny.rows("EXEC rpt.AbcXyz '20261220', @Weeks = 8")
+    assert sum(row["SalesAmount"] for row in classes) == sold["sales"]
+    assert {row["Abc"] for row in classes} >= {"A", "B", "C"}
 
 
 def test_collected_web_orders_leave_the_books_in_order(db: Database) -> None:

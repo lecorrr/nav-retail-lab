@@ -2,7 +2,7 @@
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
 	jobs backup maintain drill restore deadlocks sql lint test check reset app app-test count \
 	release transfer bc-build bc-up bc-test bc-down prices tags price price-problems off-list \
-	orders at-risk rush collect margin aged oldest reconcile causes post-cost
+	orders at-risk rush collect margin abc matrix aged oldest reconcile causes post-cost
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -37,6 +37,7 @@ CUSTOMER ?= S001
 QUANTITY ?= 1
 ROLE ?= counter
 COPY ?= $(LAB_DB)_copy
+WEEKS ?= 26
 DAYS ?= 180
 comma := ,
 
@@ -44,7 +45,7 @@ comma := ,
 # and comparing. db/setup/logins.sql has the rights.
 LOGIN = sa
 export SQLCMDPASSWORD = $(MSSQL_SA_PASSWORD)
-REPORTS := stock turnover sheet card best margin aged oldest reconcile causes \
+REPORTS := stock turnover sheet card best margin abc matrix aged oldest reconcile causes \
 	prices tags price price-problems off-list orders at-risk
 $(REPORTS): LOGIN = nav_reports
 $(REPORTS): SQLCMDPASSWORD = $(NAV_REPORTS_PASSWORD)
@@ -66,6 +67,8 @@ AT_STORE = @LocationCode = $(if $(STORE),N'$(STORE)',NULL)
 PERIOD = @FromDate = '$(FROM)', @ToDate = '$(TO)', $(AT_STORE)
 BUYER = @CustomerNo = N'$(CUSTOMER)', @DiscountGroupCode = $(if $(CARD),N'$(CARD)',NULL)
 GROUPED = $(if $(BY),$(comma) @By = '$(BY)')
+CLASSES = @ToDate = '$(DATE)', @Weeks = $(WEEKS), $(AT_STORE), \
+	@ItemCategoryCode = $(if $(CATEGORY),N'$(CATEGORY)',NULL)$(GROUPED)
 
 # The lab's new prices begin on the Monday after its last day of trade.
 prices tags price price-problems: DATE = 2026-12-21
@@ -90,6 +93,8 @@ help:
 	@echo "  best            what sold best in each store: make best FROM=2026-12-01 TO=2026-12-20"
 	@echo "The month"
 	@echo "  margin          what changed the margin: make margin FROM=2026-11-01 TO=2026-11-30 BY=category, store or item"
+	@echo "  abc             every item with its letters: A to C by sales, X to Z by how evenly it sells"
+	@echo "  matrix          what each of these classes sells, and what it has in stock"
 	@echo "  aged            how long the stock has been in the company: make aged DATE=2026-11-30"
 	@echo "  oldest          the goods older than that, and where they sell: make oldest DAYS=180 STORE=S001"
 	@echo "  reconcile       the value of the stock against the general ledger: make reconcile DATE=2026-11-30"
@@ -194,6 +199,12 @@ best:
 
 margin:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.MarginChange $(PERIOD)$(GROUPED)"
+
+abc:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.AbcXyz $(CLASSES)"
+
+matrix:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.AbcXyzMatrix $(CLASSES)"
 
 aged:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.AgedStock @OnDate = '$(DATE)'"
