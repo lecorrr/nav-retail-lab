@@ -221,11 +221,16 @@ def test_the_comparison_sees(loaded: Company, db: Database, body: str) -> None:
 
 
 def test_the_comparison_shows_the_run_it_made_itself(loaded: Company, db: Database) -> None:
+    db.run("EXEC old.CompareReports @Report = N'StockTurnover'")
     # Called with another setting, a procedure gets a second plan, and the server keeps figures for each.
-    [expected] = db.rows("EXEC old.CompareReports @Report = N'StockTurnover'")
     db.run("SET CONCAT_NULL_YIELDS_NULL OFF; EXEC old.StockTurnover @FromDate = '20260601', @ToDate = '20260601'")
+    one_day = db.value(
+        "SELECT TOP (1) last_logical_reads FROM sys.dm_exec_procedure_stats"
+        " WHERE database_id = DB_ID() AND object_id = OBJECT_ID(N'old.StockTurnover') ORDER BY last_execution_time DESC"
+    )
     [row] = db.rows("SET CONCAT_NULL_YIELDS_NULL ON; EXEC old.CompareReports @Report = N'StockTurnover'")
-    assert row["OldReads"] > expected["OldReads"] / 2  # the other run went through one day and not 84
+    # Which of the two is larger is not certain: what earlier tests have deleted is read until the server clears it.
+    assert row["OldReads"] != one_day
 
 
 def test_the_comparison_needs_a_whole_company(company: Company, db: Database) -> None:
