@@ -1,4 +1,4 @@
-"""Every constraint of the schemas `repl` and `cnt` turns away what it is there for."""
+"""Every constraint of the schemas `repl`, `cnt` and `web` turns away what it is there for."""
 
 from __future__ import annotations
 
@@ -54,6 +54,23 @@ GOOD: dict[str, dict[str, Value]] = {
         "WasScanned": 1,
         "UnitCost": 1,
     },
+    "web.ServingLocation": {"LocationCode": "S001", "TakesOrders": 1, "KeepBackQty": 1, "KeepDays": 3},
+    "web.WebOrder": {
+        "OrderNo": "W-1",
+        "CustomerNo": "WEB",
+        "DiscountGroupCode": "",
+        "LocationCode": "S001",
+        "LastDay": "2026-06-30",
+        "LedgerEntryNo": 0,
+    },
+    "web.WebOrderLine": {
+        "ItemNo": "1001",
+        "VariantCode": "",
+        "Quantity": 2,
+        "UnitPrice": 100,
+        "LineDiscountPercent": 10,
+        "LineAmount": 180,
+    },
 }
 # What each constraint is there for: the table, and the fields that make a good row a bad one.
 BAD: dict[str, tuple[str, dict[str, Value]]] = {
@@ -84,13 +101,31 @@ BAD: dict[str, tuple[str, dict[str, Value]]] = {
     "FK_StockCountLine_StockCount": ("cnt.StockCountLine", {"StockCountId": 0}),
     "CK_StockCountLine_CountedQty": ("cnt.StockCountLine", {"CountedQty": -1}),
     "CK_StockCountLine_WasScanned": ("cnt.StockCountLine", {"WasScanned": 0}),
+    "CK_ServingLocation_KeepBackQty": ("web.ServingLocation", {"KeepBackQty": -1}),
+    "CK_ServingLocation_KeepDays": ("web.ServingLocation", {"KeepDays": 31}),
+    "FK_WebOrder_ServingLocation": ("web.WebOrder", {"LocationCode": "S009"}),
+    "UX_WebOrder_OrderNo": ("web.WebOrder", {}),
+    "CK_WebOrder_OrderNo": ("web.WebOrder", {"OrderNo": "w-1"}),
+    "CK_WebOrder_Status": ("web.WebOrder", {"Status": "Lost", "EndedAt": NOW}),
+    "CK_WebOrder_LedgerEntryNo": ("web.WebOrder", {"LedgerEntryNo": -1}),
+    "CK_WebOrder_EndedAt": ("web.WebOrder", {"Status": "Done"}),
+    "CK_WebOrder_Reason": ("web.WebOrder", {"Reason": "changed his mind"}),
+    "FK_WebOrderLine_WebOrder": ("web.WebOrderLine", {"WebOrderId": 0}),
+    "CK_WebOrderLine_Quantity": ("web.WebOrderLine", {"Quantity": 1000}),
+    "CK_WebOrderLine_UnitPrice": ("web.WebOrderLine", {"UnitPrice": 0}),
+    "CK_WebOrderLine_LineDiscountPercent": ("web.WebOrderLine", {"LineDiscountPercent": 101}),
+    "CK_WebOrderLine_LineAmount": ("web.WebOrderLine", {"LineAmount": -1}),
+    "CK_WebOrderLine_PostedQty": ("web.WebOrderLine", {"PostedQty": 3}),
 }
 PARENTS = {
     "repl.ProposalLine": ("repl.Proposal", "ProposalId"),
     "cnt.Scan": ("cnt.StockCount", "StockCountId"),
     "cnt.Recount": ("cnt.StockCount", "StockCountId"),
     "cnt.StockCountLine": ("cnt.StockCount", "StockCountId"),
+    "web.WebOrder": ("web.ServingLocation", "LocationCode"),
+    "web.WebOrderLine": ("web.WebOrder", "WebOrderId"),
 }
+SCHEMAS = "('repl', 'cnt', 'web')"
 
 
 def insert(db: Database, table: str, row: dict[str, Value]) -> None:
@@ -98,14 +133,20 @@ def insert(db: Database, table: str, row: dict[str, Value]) -> None:
     db.run(f"INSERT INTO {table} ({columns}) VALUES ({', '.join(['%s'] * len(row))})", *row.values())
 
 
+def good_row(db: Database, table: str) -> dict[str, Value]:
+    """A row that can be inserted: the rows that it refers to are there."""
+    row = dict(GOOD[table])
+    if table in PARENTS:
+        parent, key = PARENTS[table]
+        insert(db, parent, good_row(db, parent))
+        row[key] = db.value(f"SELECT {key} FROM {parent}")
+    return row
+
+
 @pytest.mark.parametrize("constraint", BAD)
 def test_what_a_constraint_is_there_for_does_not_get_in(db: Database, constraint: str) -> None:
     table, bad = BAD[constraint]
-    good = dict(GOOD[table])
-    if table in PARENTS:
-        parent, key = PARENTS[table]
-        insert(db, parent, GOOD[parent])
-        good[key] = db.value(f"SELECT {key} FROM {parent}")
+    good = good_row(db, table)
     insert(db, table, good)
     if not constraint.startswith("UX_"):  # those need the good row, to be its double
         db.run(f"DELETE FROM {table}")
@@ -115,16 +156,16 @@ def test_what_a_constraint_is_there_for_does_not_get_in(db: Database, constraint
 
 def test_no_constraint_is_forgotten_here(db: Database) -> None:
     rows = db.rows(
-        """
-        SELECT name FROM sys.check_constraints WHERE SCHEMA_NAME(schema_id) IN ('repl', 'cnt')
+        f"""
+        SELECT name FROM sys.check_constraints WHERE SCHEMA_NAME(schema_id) IN {SCHEMAS}
         UNION ALL
-        SELECT name FROM sys.foreign_keys WHERE SCHEMA_NAME(schema_id) IN ('repl', 'cnt')
+        SELECT name FROM sys.foreign_keys WHERE SCHEMA_NAME(schema_id) IN {SCHEMAS}
         UNION ALL
         SELECT i.name
         FROM sys.indexes AS i
         INNER JOIN sys.tables AS t ON t.object_id = i.object_id
         WHERE
-            SCHEMA_NAME(t.schema_id) IN ('repl', 'cnt')
+            SCHEMA_NAME(t.schema_id) IN {SCHEMAS}
             AND i.is_unique = 1 AND i.is_primary_key = 0
         """
     )

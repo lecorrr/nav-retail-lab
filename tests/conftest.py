@@ -45,6 +45,9 @@ PRICE_FIELDS = {
 
 # Child tables first, so foreign keys never stand in the way.
 TABLES = (
+    "web.WebOrderLine",
+    "web.WebOrder",
+    "web.ServingLocation",
     "cnt.StockCountLine",
     "cnt.Recount",
     "cnt.Scan",
@@ -309,7 +312,11 @@ class Company:
         )
         return self.entry_no
 
-    def transfer_line(self, to: str, *, in_transit: int = 0, outstanding: int = 0, item: str = "1001") -> None:
+    def transfer_line(
+        self, to: str, *, in_transit: int = 0, outstanding: int = 0, item: str = "1001", derived_from: int = 0
+    ) -> None:
+        """A line of a transfer order. For goods that were shipped Navision adds one that is derived from it and starts
+        at the in-transit location."""
         self.entry_no += 1
         self.insert(
             "Transfer Line",
@@ -319,8 +326,9 @@ class Company:
                 "Item No_": item,
                 "Outstanding Qty_ (Base)": outstanding,
                 "Qty_ in Transit (Base)": in_transit,
-                "Transfer-from Code": "CENTRAL",
+                "Transfer-from Code": "TRANSIT" if derived_from else "CENTRAL",
                 "Transfer-to Code": to,
+                "Derived From Line No_": derived_from,
             },
         )
 
