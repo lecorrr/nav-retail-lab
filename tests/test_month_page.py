@@ -1,0 +1,112 @@
+"""The month as a page: its figures, what it leaves out, and that it is safe to open."""
+
+from __future__ import annotations
+
+import base64
+import dataclasses
+import hashlib
+import re
+from html.parser import HTMLParser
+
+import page
+import pytest
+from figures import Month
+from made_up_month import made_up_month, margin, whole
+
+NAMES = ("Diapers", "Food", "Toys")
+
+
+class Reader(HTMLParser):
+    """What a page has: its text without scripts and styles, its elements with their attributes, and the script."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        self.words: list[str] = []
+        self.elements: list[tuple[str, dict[str, str | None]]] = []
+        self.script = ""
+        self.inside = ""
+        self.feed(text)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.elements.append((tag, dict(attrs)))
+        self.inside = tag if tag in ("script", "style") else ""
+
+    def handle_endtag(self, tag: str) -> None:
+        self.inside = ""
+
+    def handle_data(self, data: str) -> None:
+        if self.inside == "script":
+            self.script += data
+        elif not self.inside and data.strip():
+            self.words.append(" ".join(data.split()))
+
+    def after(self, word: str, count: int) -> list[str]:
+        """What follows a text on the page."""
+        start = self.words.index(word) + 1
+        return self.words[start : start + count]
+
+    def lengths(self, *kinds: str) -> list[float]:
+        """The bars of these kinds, each in percent of the longest."""
+        styles = [attributes.get("style") for _, attributes in self.elements if attributes.get("class") in kinds]
+        return [float(re.findall(r"[\d.]+", style)[-1]) for style in styles if style]
+
+
+def test_what_is_at_the_top() -> None:
+    shown = Reader(page.render(made_up_month()))
+    assert shown.words[1:4] == ["Lab Retail", "Листопад 2026", "проти жовтня 2026"]
+    assert shown.after("Продажі без ПДВ", 2) == ["13 тис.", "+0,6 %"]
+    assert shown.after("Маржа від продажів", 2) == ["25,0 %", "0,0 в. п."]
+
+
+def test_the_way_from_one_margin_to_the_other() -> None:
+    shown = Reader(page.render(made_up_month()))
+    # Each effect in percent of the largest. Then the changes of the three categories, of which one has not changed.
+    assert shown.lengths("up", "down")[:7] == [68.06, 20.83, 100, 4.17, 12.5, 96.67, 100]
+    assert shown.after("Diapers", 4) == ["1 280", "320", "25,0 %", "−580"]
+
+
+def test_the_first_month_has_nothing_to_be_compared_with() -> None:
+    first = dataclasses.replace(
+        made_up_month(),
+        before=whole(Month(2025, 10)),
+        margin={by: [margin("Toys", 0, 0, 0, 0, 600, 0)] for by in ("category", "store", "item")},
+    )
+    shown = Reader(page.render(first))
+    assert "Маржа 600 грн. У жовтні 2025 року продажів не було." in shown.words
+    assert shown.after("Маржа від продажів", 2) == ["25,0 %", "Що змінило маржу"]
+    # One bar for the new goods, and one in each of the three tables.
+    assert shown.lengths("up", "down") == [100] * 4
+
+
+def test_the_page_says_when_it_leaves_something_out() -> None:
+    changes = [margin(f"Item {number}", 900, -number, 0, 0, 0, 0) for number in range(130)]
+    month = made_up_month()
+    shown = Reader(page.render(dataclasses.replace(month, margin=month.margin | {"item": changes})))
+    assert "З 130 товарів тут 100, що змінились найбільше. Усі є в книзі Excel." in shown.words
+    assert "Item 50" in shown.words
+    assert "Item 7" not in shown.words  # lost less than a hundred others
+
+
+@pytest.mark.parametrize("name", ["<script>alert(1)</script>", '"><img src=x onerror=alert(1)>', "{{ 7 * 7 }}"])
+def test_a_name_that_looks_like_html_is_text(name: str) -> None:
+    """Names come from the item card, where anybody may have typed anything."""
+    changes = [margin(name, 900, -500, -100, 20, 0, 0)]
+    month = dataclasses.replace(made_up_month(), margin={by: changes for by in ("category", "store", "item")})
+    shown = Reader(page.render(month))
+    assert name in shown.words
+    assert {tag: [found for found, _ in shown.elements].count(tag) for tag in ("img", "script")} == {
+        "img": 0,
+        "script": 1,
+    }
+
+
+def test_the_page_needs_nothing_from_outside_and_runs_only_its_own_script() -> None:
+    text = page.render(made_up_month())
+    shown = Reader(text)
+    policy = next(attributes["content"] for _, attributes in shown.elements if "http-equiv" in attributes)
+    digest = base64.b64encode(hashlib.sha256(shown.script.encode()).digest()).decode()
+    assert policy == f"default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{digest}'"
+    names = {name for _, attributes in shown.elements for name in attributes}
+    assert not names & {"src", "href", "action"}
+    assert not {name for name in names if name.startswith("on")}
+    assert not re.search(r"https?:|url\(|@import", text)

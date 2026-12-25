@@ -1,0 +1,125 @@
+{% macro amount(value, digits=0) %}
+<td class="n{{ ' minus' if value < 0 }}"{% if not value %} data-v="0">–{% else %}>{{ value|number(digits) }}{% endif %}</td>
+{%- endmacro %}
+{% macro share(value) %}
+<td class="n{{ ' minus' if value is not none and value < 0 }}">{{ value|percent if value is not none }}</td>
+{%- endmacro %}
+{% macro bar(value, length) %}
+{% if value %}<i class="{{ 'down' if value < 0 else 'up' }}" style="--w:{{ '%.2f'|format(length) }}%"></i>{% endif %}
+{%- endmacro %}
+{% macro heading(text, kind='n') %}
+<th scope="col" class="{{ kind }}"><button type="button" data-sort>{{ text }}</button></th>
+{%- endmacro %}
+{% macro tabs(label, names) %}
+<div class="tabs" role="tablist" aria-label="{{ label }}">
+  {% for id, name in names %}
+  <button type="button" role="tab" id="tab-{{ id }}" aria-controls="{{ id }}" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ name }}</button>
+  {% endfor %}
+</div>
+{%- endmacro %}
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{{ script_digest }}'">
+<title>Lab Retail: {{ now }}</title>
+<style>
+{{ style }}
+</style>
+</head>
+<body>
+<header class="head">
+  <div>
+    <p class="company">Lab Retail</p>
+    <h1>{{ now|capitalize }}</h1>
+    <p class="against">{{ against }}</p>
+  </div>
+  <div class="story">
+    {% for sentence in headlines %}
+    <p>{{ sentence }}</p>
+    {% endfor %}
+  </div>
+</header>
+
+{% set sales, sales_before = f.total('SalesNow'), f.total('SalesBefore') %}
+{% set margin_now, margin_before = f.total('MarginNow'), f.total('MarginBefore') %}
+<dl class="strip">
+  <div>
+    <dt>Продажі без ПДВ</dt>
+    <dd>{{ sales|short }}</dd>
+    <dd class="more">{% if sales_before %}{{ (sales / sales_before - 1)|percent|signed }}{% endif %}</dd>
+  </div>
+  <div>
+    <dt>Маржа</dt>
+    <dd>{{ margin_now|short }}</dd>
+    <dd class="more">{% if sales_before %}{{ (margin_now - margin_before)|short|signed }}{% endif %}</dd>
+  </div>
+  <div>
+    <dt>Маржа від продажів</dt>
+    <dd>{{ (margin_now / sales)|percent }}</dd>
+    <dd class="more">{% if sales_before %}{{ (100 * (margin_now / sales - margin_before / sales_before))|number(1)|signed }} в. п.{% endif %}</dd>
+  </div>
+</dl>
+
+<main>
+<section aria-labelledby="margin-title">
+  <h2 id="margin-title">Що змінило маржу</h2>
+  <ul class="bridge">
+    <li class="sum"><span>{{ before|capitalize }}</span><span class="n">{{ margin_before|money }}</span></li>
+    {% for effect in effects %}
+    <li>
+      <span>{{ effect.name }} <small>{{ effect_notes[effect.field] }}</small></span>
+      <span class="way" aria-hidden="true">{{ bar(effect.amount, effect.length) }}</span>
+      <span class="n{{ ' minus' if effect.amount < 0 }}">{{ effect.amount|money|signed }}</span>
+    </li>
+    {% endfor %}
+    <li class="sum last"><span>{{ now|capitalize }}</span><span class="n">{{ margin_now|money }}</span></li>
+  </ul>
+
+  {{ tabs('Маржа', [('margin-category', 'Категорії'), ('margin-store', 'Магазини'), ('margin-item', 'Товари')]) }}
+  {% for by, name in (('category', 'Категорія'), ('store', 'Магазин'), ('item', 'Товар')) %}
+  <div id="margin-{{ by }}" role="tabpanel" aria-labelledby="tab-margin-{{ by }}"{{ ' hidden' if not loop.first }}>
+    {% if by == 'item' %}
+    <div class="tools">
+      <label>Знайти товар <input type="search" data-search="margin-item"></label>
+      <output data-count="margin-item"></output>
+      {% if items_in_all > margin.item|length %}
+      <span class="aside">З {{ items_in_all }} товарів тут {{ margin.item|length }}, що змінились найбільше. Усі є в книзі Excel.</span>
+      {% endif %}
+    </div>
+    {% endif %}
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            {{ heading(name, 't') }}
+            {{ heading('Продажі') }}{{ heading('Маржа') }}{{ heading('Маржа, %') }}{{ heading('Зміна маржі') }}
+            <td class="way-head"></td>
+            {% for title in effect_names.values() %}{{ heading(title) }}{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in margin[by] %}
+          <tr>
+            <th scope="row">{{ row.Name or row.Code }}</th>
+            {{ amount(row.SalesNow) }}{{ amount(row.MarginNow) }}{{ share(row.ShareNow) }}{{ amount(row.Change) }}
+            <td class="way" aria-hidden="true">{{ bar(row.Change, row.Length) }}</td>
+            {% for field in effect_names %}{{ amount(row[field]) }}{% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endfor %}
+</section>
+</main>
+
+<footer>
+  <p>Дані на {{ f.read_at.strftime('%d.%m.%Y, %H:%M') }}, усі з однієї миті. Гривні без ПДВ, запас за собівартістю.</p>
+  <button type="button" data-print>Надрукувати</button>
+</footer>
+<script>{{ script }}</script>
+</body>
+</html>

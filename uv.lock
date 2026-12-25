@@ -489,6 +489,7 @@ source = { virtual = "." }
 [package.dev-dependencies]
 dev = [
     { name = "hypothesis" },
+    { name = "jinja2" },
     { name = "mypy" },
     { name = "openpyxl" },
     { name = "pymssql" },
@@ -504,6 +505,7 @@ dev = [
 [package.metadata.requires-dev]
 dev = [
     { name = "hypothesis", specifier = ">=6.120" },
+    { name = "jinja2", specifier = ">=3.1" },
     { name = "mypy", specifier = ">=1.14" },
     { name = "openpyxl", specifier = ">=3.1" },
     { name = "pymssql", specifier = ">=2.3.8" },
