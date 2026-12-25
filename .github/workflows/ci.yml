@@ -38,6 +38,14 @@ jobs:
           make load SCALE=small
           make verify
           make proposal
+      - name: Prices, and 200 customers after the last pieces
+        run: |
+          make prices tags price price-problems off-list > /dev/null
+          make rush
+          make rush STORE=CENTRAL KEEP=1
+          make orders at-risk
+          make collect
+          make verify
       - name: Compare the old reports with the new ones
         run: |
           make turnover sheet card best > /dev/null
