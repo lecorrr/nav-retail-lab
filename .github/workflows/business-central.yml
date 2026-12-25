@@ -9,7 +9,7 @@ on:
       - business-central/**
       - db/**
       - tests/conftest.py
-      - tests/test_business_central.py
+      - tests/test_business_central*.py
       - compose.yaml
       - Makefile
       - uv.lock

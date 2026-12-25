@@ -3,7 +3,7 @@ namespace Lecorrr.Lab;
 using System.Integration;
 
 /// <summary>
-/// Makes the loader callable as POST /ODataV4/LabMasterData_Load.
+/// Makes the lab's codeunits callable: POST /ODataV4/LabMasterData_Load and /ODataV4/LabPrices_Calculate.
 /// </summary>
 codeunit 50121 "Lab Install"
 {
@@ -17,5 +17,7 @@ codeunit 50121 "Lab Install"
     begin
         WebServiceManagement.CreateTenantWebService(
             TenantWebService."Object Type"::Codeunit, Codeunit::"Lab Master Data", 'LabMasterData', true);
+        WebServiceManagement.CreateTenantWebService(
+            TenantWebService."Object Type"::Codeunit, Codeunit::"Lab Prices", 'LabPrices', true);
     end;
 }

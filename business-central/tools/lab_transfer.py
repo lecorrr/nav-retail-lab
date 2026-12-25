@@ -33,9 +33,13 @@ class LabProposals(Proposals):
     def load_master_data(self, bc: BusinessCentral, proposal: int) -> None:
         """Gives the demo company the stores, routes and items of a proposal."""
         [[master_data]] = self.execute("EXEC sim.ExportMasterData %d", proposal)
-        company = urllib.parse.quote(bc.company)
-        address = f"{os.environ['BC_ODATA']}/LabMasterData_Load?company={company}"
-        bc.request("POST", address, {"masterData": master_data})
+        call_lab(bc, "LabMasterData_Load", {"masterData": master_data})
+
+
+def call_lab(bc: BusinessCentral, procedure: str, values: Document) -> Document:
+    """Runs a procedure of the lab's own extension. Each of its codeunits is a web service."""
+    company = urllib.parse.quote(bc.company)
+    return bc.request("POST", f"{os.environ['BC_ODATA']}/{procedure}?company={company}", values)
 
 
 def main() -> int:

@@ -223,7 +223,7 @@ lint:
 
 test: settings
 	$(call deploy,$(TEST_DB),$(TEST_ADMIN_DB))
-	uv run pytest --ignore=tests/test_stocktaking_app.py --ignore=tests/test_business_central.py
+	uv run pytest --ignore=tests/test_stocktaking_app.py --ignore-glob='tests/test_business_central*'
 
 app:
 	lazbuild --quiet --quiet stocktaking/stocktaking.lpi
@@ -251,7 +251,7 @@ bc-up: settings
 bc-test: settings
 	business-central/bc.sh test
 	$(call deploy,$(TEST_DB),$(TEST_ADMIN_DB))
-	uv run pytest tests/test_business_central.py
+	uv run pytest tests/test_business_central*.py
 
 bc-down: settings
 	business-central/bc.sh down
