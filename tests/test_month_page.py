@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 import page
 import pytest
 from figures import Month
-from made_up_month import made_up_month, margin, whole
+from made_up_month import item, made_up_month, margin, whole
 
 NAMES = ("Diapers", "Food", "Toys")
 
@@ -56,6 +56,9 @@ def test_what_is_at_the_top() -> None:
     assert shown.words[1:4] == ["Lab Retail", "Листопад 2026", "проти жовтня 2026"]
     assert shown.after("Продажі без ПДВ", 2) == ["13 тис.", "+0,6 %"]
     assert shown.after("Маржа від продажів", 2) == ["25,0 %", "0,0 в. п."]
+    assert shown.after("Запас на 30.11.2026", 2) == ["1 000", "днів запасу: 15"]
+    assert shown.after("Старше 180 днів", 2) == ["100", "10,0 % запасу"]
+    assert shown.after("Склад мінус головна книга", 2) == ["102", "рахунків з різницею: 1"]
 
 
 def test_the_way_from_one_margin_to_the_other() -> None:
@@ -63,6 +66,35 @@ def test_the_way_from_one_margin_to_the_other() -> None:
     # Each effect in percent of the largest. Then the changes of the three categories, of which one has not changed.
     assert shown.lengths("up", "down")[:7] == [68.06, 20.83, 100, 4.17, 12.5, 96.67, 100]
     assert shown.after("Diapers", 4) == ["1 280", "320", "25,0 %", "−580"]
+
+
+def test_the_classes_and_their_shares() -> None:
+    shown = Reader(page.render(made_up_month()))
+    assert shown.after("товар AX", 2) == ["80,0 % продажів", "10,0 % запасів"]
+    assert shown.after("товар BZ", 2) == ["20,0 % продажів", "80,0 % запасів"]
+    assert shown.after("товарів AY", 2) == ["0,0 % продажів", "0,0 % запасів"]
+    # Sales and stock of AX, and of BZ, the sixth of nine.
+    assert (shown.lengths("sales")[0], shown.lengths("stock")[0]) == (100, 12.5)
+    assert (shown.lengths("sales")[5], shown.lengths("stock")[5]) == (25, 100)
+
+
+def test_how_old_the_stock_is() -> None:
+    shown = Reader(page.render(made_up_month()))
+    tips = [attributes["data-tip"] for tag, attributes in shown.elements if attributes.get("class") == "ages"]
+    assert (tips[1] or "").split("\n")[2:4] == [
+        "91–180: 11,1\N{NO-BREAK SPACE}%, 100",
+        "181–365: 8,3\N{NO-BREAK SPACE}%, 75",
+    ]
+    # Food has two ages. Toys have all five.
+    assert shown.lengths(*(f"age-{step}" for step in range(1, 6)))[:7] == [
+        0.6,
+        0.4,
+        0.4889,
+        0.2889,
+        0.1111,
+        0.0833,
+        0.0278,
+    ]
 
 
 def test_the_first_month_has_nothing_to_be_compared_with() -> None:
@@ -73,25 +105,32 @@ def test_the_first_month_has_nothing_to_be_compared_with() -> None:
     )
     shown = Reader(page.render(first))
     assert "Маржа 600 грн. У жовтні 2025 року продажів не було." in shown.words
-    assert shown.after("Маржа від продажів", 2) == ["25,0 %", "Що змінило маржу"]
+    assert shown.after("Маржа від продажів", 2) == ["25,0 %", "Запас на 30.11.2026"]
     # One bar for the new goods, and one in each of the three tables.
     assert shown.lengths("up", "down") == [100] * 4
 
 
 def test_the_page_says_when_it_leaves_something_out() -> None:
+    items = [item(f"Item {number}", "CZ", 1000 - number, 1) for number in range(60)]
     changes = [margin(f"Item {number}", 900, -number, 0, 0, 0, 0) for number in range(130)]
     month = made_up_month()
-    shown = Reader(page.render(dataclasses.replace(month, margin=month.margin | {"item": changes})))
+    shown = Reader(page.render(dataclasses.replace(month, classes=items, margin=month.margin | {"item": changes})))
     assert "З 130 товарів тут 100, що змінились найбільше. Усі є в книзі Excel." in shown.words
-    assert "Item 50" in shown.words
-    assert "Item 7" not in shown.words  # lost less than a hundred others
+    assert "Від кожного класу тут до 50 товарів. Усі 60 є в книзі Excel." in shown.words
+    assert shown.words.count("Item 49") == 2  # in both lists
+    assert shown.words.count("Item 50") == 1  # number 51 of its class, but it lost more than most
+    assert shown.words.count("Item 7") == 1  # lost less than a hundred others
 
 
 @pytest.mark.parametrize("name", ["<script>alert(1)</script>", '"><img src=x onerror=alert(1)>', "{{ 7 * 7 }}"])
 def test_a_name_that_looks_like_html_is_text(name: str) -> None:
     """Names come from the item card, where anybody may have typed anything."""
     changes = [margin(name, 900, -500, -100, 20, 0, 0)]
-    month = dataclasses.replace(made_up_month(), margin={by: changes for by in ("category", "store", "item")})
+    month = dataclasses.replace(
+        made_up_month(),
+        classes=[item(name, "AX", 800, 100)],
+        margin={by: changes for by in ("category", "store", "item")},
+    )
     shown = Reader(page.render(month))
     assert name in shown.words
     assert {tag: [found for found, _ in shown.elements].count(tag) for tag in ("img", "script")} == {

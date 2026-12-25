@@ -9,6 +9,12 @@
   --plus: #257de0;
   --minus: #c5303a;
   --minus-fill: #dc3c3d;
+  --shelf: #7b8794;
+  --age-1: #84b9f3;
+  --age-2: #519ced;
+  --age-3: #257de0;
+  --age-4: #1b64be;
+  --age-5: #0e3d7e;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -20,6 +26,12 @@
     --plus: #338ced;
     --minus: #ff8d88;
     --minus-fill: #eb6263;
+    --shelf: #7b8794;
+    --age-1: #1757ac;
+    --age-2: #257de0;
+    --age-3: #519ced;
+    --age-4: #84b9f3;
+    --age-5: #cce3fd;
   }
 }
 * { box-sizing: border-box; }
@@ -50,17 +62,18 @@ button { cursor: pointer; }
 
 .strip {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   border-top: 2px solid var(--ink);
   border-bottom: 1px solid var(--rule);
 }
 .strip > div { padding: 14px 16px 16px; border-left: 1px solid var(--rule); }
 .strip > div:first-child { border-left: 0; padding-left: 0; }
-.strip dt { font-size: 14px; line-height: 20px; color: var(--ink-2); }
+.strip dt { min-height: 40px; font-size: 14px; line-height: 20px; color: var(--ink-2); }
 .strip dd { font-size: 24px; line-height: 1.25; font-weight: 600; }
 .strip .more { font-size: 14px; font-weight: 400; }
 
 section { padding-top: 64px; }
+.lead { max-width: 78ch; margin-top: 8px; color: var(--ink-2); }
 
 .bridge { max-width: 900px; margin: 20px 0 36px; }
 .bridge li {
@@ -114,6 +127,7 @@ section { padding-top: 64px; }
 .aside { color: var(--ink-2); }
 
 .scroll { overflow-x: auto; }
+.tall { max-height: 560px; overflow-y: auto; border-bottom: 1px solid var(--rule); }
 table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 20px; }
 thead th, thead td {
   position: sticky;
@@ -124,7 +138,7 @@ thead th, thead td {
   box-shadow: inset 0 -1px var(--ink);
   vertical-align: bottom;
 }
-thead .n { white-space: normal; }
+thead .n, thead .d { white-space: normal; }
 thead button {
   width: 100%;
   padding: 10px 10px 8px;
@@ -139,19 +153,74 @@ thead button:hover { color: var(--ink); }
 [aria-sort] button { color: var(--ink); font-weight: 600; }
 [aria-sort="ascending"] button::after { content: " ↑"; content: " ↑" / ""; }
 [aria-sort="descending"] button::after { content: " ↓"; content: " ↓" / ""; }
-tbody th, tbody td { padding: 7px 10px; border-bottom: 1px solid var(--rule); }
+tbody th, tbody td, tfoot th, tfoot td { padding: 7px 10px; border-bottom: 1px solid var(--rule); }
 th { font-weight: 400; text-align: left; }
 tbody th { min-width: 170px; }
 th:first-child, td:first-child { padding-left: 0; }
 thead th:first-child button { padding-left: 0; }
 tbody tr:hover { background: var(--wash); }
 .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.d { text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .t { text-align: left; }
 .minus { color: var(--minus); }
+tfoot th, tfoot td { border-top: 1px solid var(--ink); border-bottom: 4px double var(--ink); font-weight: 600; }
 td.way { width: 110px; min-width: 110px; padding: 0; }
 td.way i { top: calc(50% - 6px); height: 12px; }
 td.way::before { top: 0; bottom: 0; }
 
+.matrix { display: grid; grid-template-columns: 28px repeat(3, minmax(0, 1fr)); gap: 6px; margin: 20px 0 8px; }
+.matrix b { align-self: center; justify-self: center; font-size: 18px; }
+.matrix button {
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: none;
+  text-align: left;
+  font-size: 14px;
+}
+.matrix button:hover { background: var(--wash); }
+.matrix [aria-pressed="true"] {
+  border-color: var(--plus);
+  background: var(--wash);
+  box-shadow: inset 0 0 0 1px var(--plus);
+}
+.matrix strong { font-size: 22px; font-weight: 600; }
+.pair { display: block; margin-top: 6px; line-height: 18px; }
+.pair i { display: block; height: 6px; width: var(--w); min-width: 1px; border-radius: 0 3px 3px 0; }
+.sales { background: var(--plus); }
+.stock { background: var(--shelf); }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 20px; font-size: 14px; }
+.legend i {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  border-radius: 3px;
+  vertical-align: -1px;
+}
+.age-1 { background: var(--age-1); }
+.age-2 { background: var(--age-2); }
+.age-3 { background: var(--age-3); }
+.age-4 { background: var(--age-4); }
+.age-5 { background: var(--age-5); }
+.ages { width: 40%; min-width: 240px; }
+.ages span { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; }
+.ages i { flex-basis: 0; min-width: 2px; }
+
+.tip {
+  position: fixed;
+  z-index: 2;
+  max-width: 300px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 13px;
+  line-height: 19px;
+  white-space: pre-line;
+  pointer-events: none;
+}
 footer {
   display: flex;
   justify-content: space-between;
@@ -174,9 +243,12 @@ footer {
   .strip > div { padding: 12px; border-top: 1px solid var(--rule); }
   .strip > div:nth-child(odd) { border-left: 0; padding-left: 0; }
   .strip > div:nth-child(-n + 2) { border-top: 0; }
+  .strip dt { min-height: 0; }
   .bridge li { grid-template-columns: 1fr 1fr; gap: 4px 12px; }
   .bridge li > span:first-child { grid-column: 1 / -1; }
   .bridge .sum > span:first-child { grid-column: auto; }
+  .matrix { grid-template-columns: 20px repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .matrix button { padding: 8px; font-size: 12px; }
   footer { flex-direction: column; align-items: flex-start; }
 }
 /* On paper the lists end after what fits on a sheet. The workbook has the rest. */
@@ -186,11 +258,12 @@ footer {
   section { padding-top: 32px; }
   .tabs, .tools, footer button { display: none; }
   .scroll { overflow: visible; }
+  .tall { max-height: none; }
   thead th, thead td { position: static; box-shadow: none; border-bottom: 1px solid var(--ink); }
   table { font-size: 8.5pt; line-height: 11pt; }
-  tbody th, tbody td { padding: 4px 6px; }
+  tbody th, tbody td, tfoot th, tfoot td { padding: 4px 6px; }
   tbody tr:nth-child(n + 26) { display: none; }
-  h2, thead { break-after: avoid; }
-  table, .bridge, .strip { break-inside: avoid; }
+  h2, h3, .lead, .legend, thead { break-after: avoid; }
+  table, .bridge, .matrix, .strip { break-inside: avoid; }
   * { print-color-adjust: exact; }
 }

@@ -5,16 +5,18 @@ from __future__ import annotations
 import base64
 import hashlib
 from collections.abc import Sequence
+from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import jinja2
 import words
-from figures import GROUPS, Figures, Row
+from figures import GROUPS, OLD_DAYS, WEEKS, Figures, Row
 from markupsafe import Markup
 
 HERE = Path(__file__).parent
 # The page has the items that matter most. The workbook has them all.
-MOST_CHANGED = 100
+MOST_CHANGED, MOST_OF_A_CLASS, OLDEST = 100, 50, 100
 
 
 def render(figures: Figures) -> str:
@@ -31,6 +33,9 @@ def render(figures: Figures) -> str:
         "short": words.short,
         "percent": words.percent,
         "signed": words.signed,
+        "day": words.day,
+        "cause": words.cause,
+        "plural": words.plural,
     }
     # The file is ours, and it is the only script that a browser will run on this page.
     script = (HERE / "page.js").read_text(encoding="utf-8")
@@ -41,15 +46,30 @@ def render(figures: Figures) -> str:
         before=words.name(figures.before),
         against=words.against(figures.before),
         headlines=words.headlines(figures),
+        old_days=OLD_DAYS,
+        weeks=WEEKS,
+        ages=words.AGES,
+        causes=words.CAUSES,
         effect_names=words.EFFECTS,
         effects=effects(figures),
         effect_notes=effect_notes(figures),
         margin={by: changes(figures.margin[by]) for by in GROUPS},
         items_in_all=len(figures.margin["item"]),
+        matrix=matrix(figures.classes),
+        classes=largest_of_each_class(figures.classes),
+        most_of_a_class=MOST_OF_A_CLASS,
+        categories={row["ItemCategoryCode"]: row["ItemCategoryName"] for row in figures.turnover},
+        aged={by: [with_parts(row) for row in rows] for by, rows in figures.aged.items()},
+        oldest=figures.oldest[:OLDEST],
+        days_of_stock=days_of_stock(figures),
         style=Markup((HERE / "page.css").read_text(encoding="utf-8")),  # noqa: S704 - a file of ours
         script=Markup(script),  # noqa: S704 - and another
         script_digest=digest,
     )
+
+
+def add(rows: Sequence[Row], *names: str) -> Decimal:
+    return sum((row[name] for row in rows for name in names), Decimal(0))
 
 
 def effects(figures: Figures) -> list[Row]:
@@ -86,3 +106,46 @@ def changes(rows: Sequence[Row]) -> list[Row]:
         }
         for row in sorted(chosen, key=lambda row: row["Change"])
     ]
+
+
+def matrix(classes: Sequence[Row]) -> list[list[Row]]:
+    """Three rows for A, B and C with three cells each: how many items, and which share of the sales and the stock."""
+    sales, stock = add(classes, "SalesAmount") or 1, add(classes, "StockValue") or 1
+    lines: list[list[Row]] = []
+    for abc in "ABC":
+        line: list[Row] = []
+        for xyz in "XYZ":
+            chosen = [row for row in classes if (row["Abc"], row["Xyz"]) == (abc, xyz)]
+            shares = {"sales": add(chosen, "SalesAmount") / sales, "stock": add(chosen, "StockValue") / stock}
+            line.append({"abc": abc, "xyz": xyz, "items": len(chosen)} | shares)
+        lines.append(line)
+    longest = max(cell[name] for line in lines for cell in line for name in ("sales", "stock")) or 1
+    for cell in (cell for line in lines for cell in line):
+        cell |= {f"{name}_length": 100 * cell[name] / longest for name in ("sales", "stock")}
+    return lines
+
+
+def largest_of_each_class(classes: Sequence[Row]) -> list[Row]:
+    """In the order of the report, but no more than so many of one class."""
+    seen: dict[tuple[str, str], int] = {}
+    chosen = []
+    for row in classes:
+        letters = row["Abc"], row["Xyz"]
+        seen[letters] = seen.get(letters, 0) + 1
+        if seen[letters] <= MOST_OF_A_CLASS:
+            chosen.append(row)
+    return chosen
+
+
+def with_parts(row: Row) -> Row:
+    whole = row["CostAmount"] or 1
+    parts = [
+        {"step": step, "name": name, "amount": row[field], "share": row[field] / whole}
+        for step, (field, name) in enumerate(words.AGES.items(), 1)
+    ]
+    return row | {"Parts": parts, "Old": row["UpTo365Days"] + row["Older"]}
+
+
+def days_of_stock(figures: Figures) -> Any:
+    sold = add(figures.turnover, "CostOfGoodsSold")
+    return add(figures.turnover, "AverageValue") / sold * figures.now.days if sold else None

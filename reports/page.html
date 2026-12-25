@@ -4,6 +4,9 @@
 {% macro share(value) %}
 <td class="n{{ ' minus' if value is not none and value < 0 }}">{{ value|percent if value is not none }}</td>
 {%- endmacro %}
+{% macro date(value) %}
+<td class="d" data-v="{{ value or '' }}">{{ value|day if value }}</td>
+{%- endmacro %}
 {% macro bar(value, length) %}
 {% if value %}<i class="{{ 'down' if value < 0 else 'up' }}" style="--w:{{ '%.2f'|format(length) }}%"></i>{% endif %}
 {%- endmacro %}
@@ -44,6 +47,8 @@
 
 {% set sales, sales_before = f.total('SalesNow'), f.total('SalesBefore') %}
 {% set margin_now, margin_before = f.total('MarginNow'), f.total('MarginBefore') %}
+{% set stock, old = f.aged['category']|sum('CostAmount'), aged['category']|sum('Old') %}
+{% set gap = f.accounts|sum('Difference') %}
 <dl class="strip">
   <div>
     <dt>Продажі без ПДВ</dt>
@@ -59,6 +64,21 @@
     <dt>Маржа від продажів</dt>
     <dd>{{ (margin_now / sales)|percent }}</dd>
     <dd class="more">{% if sales_before %}{{ (100 * (margin_now / sales - margin_before / sales_before))|number(1)|signed }} в. п.{% endif %}</dd>
+  </div>
+  <div>
+    <dt>Запас на {{ f.now.last|day }}</dt>
+    <dd>{{ stock|short }}</dd>
+    <dd class="more">{% if days_of_stock %}днів запасу: {{ days_of_stock|number }}{% endif %}</dd>
+  </div>
+  <div>
+    <dt>Старше {{ old_days }} днів</dt>
+    <dd>{{ old|short }}</dd>
+    <dd class="more">{% if stock %}{{ (old / stock)|percent }} запасу{% endif %}</dd>
+  </div>
+  <div>
+    <dt>Склад мінус головна книга</dt>
+    <dd>{{ gap|short }}</dd>
+    <dd class="more">рахунків з різницею: {{ f.accounts|selectattr('Difference')|list|length }}</dd>
   </div>
 </dl>
 
@@ -114,12 +134,177 @@
   </div>
   {% endfor %}
 </section>
+
+<section aria-labelledby="classes-title">
+  <h2 id="classes-title">Що тримає продажі</h2>
+  <p class="lead">За {{ weeks }} тижнів до {{ f.now.last|day }}. A дають перші 80 % продажів, B наступні 15 %, C решту. X продаються рівно, Y з коливаннями, Z непередбачувано; сезон категорії враховано. Клас, у якого запасів більше, ніж продажів, тримає гроші на полиці.</p>
+  <div class="matrix" role="group" aria-label="Класи товарів">
+    <span></span>{% for letter in 'XYZ' %}<b>{{ letter }}</b>{% endfor %}
+    {% for line in matrix %}
+    <b>{{ line[0].abc }}</b>
+    {% for cell in line %}
+    <button type="button" aria-pressed="false" data-class="{{ cell.abc }}{{ cell.xyz }}">
+      <strong>{{ cell['items'] }}</strong> <small>{{ cell['items']|plural('товар', 'товари', 'товарів') }} {{ cell.abc }}{{ cell.xyz }}</small>
+      <span class="pair"><i class="sales" style="--w:{{ '%.2f'|format(cell.sales_length) }}%"></i>{{ cell.sales|percent }} продажів</span>
+      <span class="pair"><i class="stock" style="--w:{{ '%.2f'|format(cell.stock_length) }}%"></i>{{ cell.stock|percent }} запасів</span>
+    </button>
+    {% endfor %}
+    {% endfor %}
+  </div>
+  <div class="tools">
+    <label>Знайти товар <input type="search" data-search="class-items"></label>
+    <button type="button" data-class="" hidden>Показати всі класи</button>
+    <output data-count="class-items"></output>
+    {% if f.classes|length > classes|length %}
+    <span class="aside">Від кожного класу тут до {{ most_of_a_class }} товарів. Усі {{ f.classes|length }} є в книзі Excel.</span>
+    {% endif %}
+  </div>
+  <div class="scroll tall">
+    <table id="class-items">
+      <thead>
+        <tr>
+          {{ heading('Товар', 't') }}{{ heading('Категорія', 't') }}{{ heading('Клас', 'd') }}{{ heading('Продажі') }}{{ heading('Частка') }}
+          {{ heading('Маржа, %') }}{{ heading('Штук за тиждень') }}{{ heading('Відхилення') }}{{ heading('Запас') }}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in classes %}
+        <tr data-class="{{ row.Abc }}{{ row.Xyz }}">
+          <th scope="row">{{ row.ItemDescription or row.ItemNo }}</th>
+          <td>{{ categories.get(row.ItemCategoryCode, row.ItemCategoryCode or '') }}</td>
+          <td class="d">{{ row.Abc }}{{ row.Xyz }}</td>
+          {{ amount(row.SalesAmount) }}{{ share((row.SharePercent or 0) / 100) }}
+          {{ share(row.MarginAmount / row.SalesAmount if row.SalesAmount else none) }}
+          <td class="n">{{ row.WeeklyQty|number(1) if row.WeeklyQty is not none }}</td>
+          {{ share(row.VariationPercent / 100 if row.VariationPercent is not none else none) }}{{ amount(row.StockValue) }}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="aged-title">
+  <h2 id="aged-title">Скільки часу лежить товар</h2>
+  <p class="lead">Від приходу на компанію, за собівартістю. Переміщення між складом і магазинами віку не змінює: перші прийшли, перші пішли.</p>
+  <ul class="legend">{% for name in ages.values() %}<li><i class="age-{{ loop.index }}"></i>{{ name }}</li>{% endfor %}</ul>
+  {{ tabs('Вік запасів', [('aged-category', 'Категорії'), ('aged-store', 'Місця')]) }}
+  {% for by, name in (('category', 'Категорія'), ('store', 'Місце')) %}
+  <div id="aged-{{ by }}" role="tabpanel" aria-labelledby="tab-aged-{{ by }}"{{ ' hidden' if not loop.first }}>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>{{ heading(name, 't') }}{{ heading('Запас') }}<td class="ages-head"></td>{{ heading('Старше %d днів'|format(old_days)) }}{{ heading('Частка') }}{{ heading('Середній вік, днів') }}</tr>
+        </thead>
+        <tbody>
+          {% for row in aged[by] %}
+          <tr>
+            <th scope="row">{{ row.Name or row.Code }}</th>
+            {{ amount(row.CostAmount) }}
+            <td class="ages" tabindex="0" data-tip="{% for part in row.Parts %}{{ part.name }}: {{ part.share|percent }}, {{ part.amount|short }}{{ '\n' if not loop.last }}{% endfor %}">
+              <span>{% for part in row.Parts if part.share > 0 %}<i class="age-{{ part.step }}" style="flex-grow:{{ '%.4f'|format(part.share) }}"></i>{% endfor %}</span>
+            </td>
+            {{ amount(row.Old) }}{{ share(row.Old / row.CostAmount if row.CostAmount else none) }}
+            <td class="n">{{ row.AverageDays|number if row.AverageDays is not none }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endfor %}
+
+  <h3>Товар, старший за {{ old_days }} днів</h3>
+  {% if oldest %}
+  <div class="tools">
+    <label>Знайти товар або магазин <input type="search" data-search="oldest-items"></label>
+    <output data-count="oldest-items"></output>
+    {% if f.oldest|length > oldest|length %}
+    <span class="aside">Тут {{ oldest|length }} найдорожчих з {{ f.oldest|length }} позицій. Усі є в книзі Excel.</span>
+    {% endif %}
+  </div>
+  <div class="scroll tall">
+    <table id="oldest-items">
+      <thead>
+        <tr>
+          {{ heading('Товар', 't') }}{{ heading('Де лежить', 't') }}{{ heading('Штук') }}{{ heading('Вартість') }}{{ heading('Днів у компанії') }}
+          {{ heading('Тут від', 'd') }}{{ heading('Останній продаж тут', 'd') }}{{ heading('Де продають краще', 't') }}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in oldest %}
+        <tr>
+          <th scope="row">{{ row.ItemDescription or row.ItemNo }}</th>
+          <td>{{ row.LocationCode }}</td>
+          {{ amount(row.Quantity) }}{{ amount(row.CostAmount) }}{{ amount(row.Days) }}{{ date(row.HereSince) }}{{ date(row.LastSold) }}
+          <td>{% if row.BestStore %}{{ row.BestStore }}, {{ row.SoldThere|number }} шт. за 90 днів{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p>Такого товару немає.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="ledger-title">
+  <h2 id="ledger-title">Склад і головна книга</h2>
+  <p class="lead">Вартість товару на складах і в магазинах проти залишків рахунків на {{ f.now.last|day }}. Різниця більша за нуль означає, що в головній книзі бракує. Причини разом дають усю різницю.</p>
+  <div class="scroll">
+    <table class="ledger">
+      <thead>
+        <tr>
+          {{ heading('Рахунок', 't') }}{{ heading('На складі') }}{{ heading('У головній книзі') }}{{ heading('Різниця') }}
+          {% for title in causes.values() %}{{ heading(title) }}{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in f.accounts %}
+        <tr>
+          <th scope="row">{{ row.AccountNo or 'Без рахунку' }} <small>{{ row.AccountName }}</small></th>
+          {{ amount(row.StockValue, 2) }}{{ amount(row.Balance, 2) }}{{ amount(row.Difference, 2) }}
+          {% for field in causes %}{{ amount(row[field], 2) }}{% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <th scope="row">Разом</th>
+          {% for field in ['StockValue', 'Balance', 'Difference'] + causes|list %}{{ amount(f.accounts|sum(field), 2) }}{% endfor %}
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+  {% if f.differences %}
+  <h3>Де саме</h3>
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr>{{ heading('Причина', 't') }}{{ heading('Рахунок', 'd') }}{{ heading('Місце', 't') }}{{ heading('Від', 'd') }}{{ heading('До', 'd') }}{{ heading('Сума') }}{{ heading('Інший рахунок, день чи документ', 't') }}</tr>
+      </thead>
+      <tbody>
+        {% for row in f.differences %}
+        <tr>
+          <th scope="row">{{ row.Cause|cause }}</th>
+          <td class="d">{{ row.AccountNo }}</td>
+          <td>{{ row.LocationCode }}</td>
+          {{ date(row.FirstDay) }}{{ date(row.LastDay) }}{{ amount(row.Amount, 2) }}
+          <td>{% if row.OtherAccountNo is not none %}рахунок {{ row.OtherAccountNo or 'не вказано' }}{% elif row.OtherDay %}{{ row.OtherDay|day }}{% else %}{{ row.Reference or '' }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
 </main>
 
 <footer>
   <p>Дані на {{ f.read_at.strftime('%d.%m.%Y, %H:%M') }}, усі з однієї миті. Гривні без ПДВ, запас за собівартістю.</p>
   <button type="button" data-print>Надрукувати</button>
 </footer>
+<div class="tip" role="status" hidden></div>
 <script>{{ script }}</script>
 </body>
 </html>

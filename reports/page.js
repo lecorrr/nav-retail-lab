@@ -52,19 +52,49 @@
     });
   }
 
-  // Searching.
+  // Searching, and for the classes the cell of the matrix that was chosen.
+  let chosen = "";
   const filter = (input) => {
     const wanted = input.value.trim().toLocaleLowerCase("uk");
     const rows = all("tbody tr", document.getElementById(input.dataset.search));
     let shown = 0;
     for (const row of rows) {
-      row.hidden = !row.textContent.toLocaleLowerCase("uk").includes(wanted);
+      const isClass = !row.dataset.class || !chosen || row.dataset.class === chosen;
+      row.hidden = !(isClass && row.textContent.toLocaleLowerCase("uk").includes(wanted));
       shown += !row.hidden;
     }
     const count = document.querySelector(`[data-count="${input.dataset.search}"]`);
     count.textContent = shown === rows.length ? "" : `Показано ${shown} з ${rows.length}`;
   };
   for (const input of all("[data-search]")) input.addEventListener("input", () => filter(input));
+  const buttons = all("button[data-class]");
+  for (const button of buttons) {
+    button.addEventListener("click", () => {
+      chosen = button.dataset.class === chosen ? "" : button.dataset.class;
+      for (const other of buttons) {
+        if (other.dataset.class) other.setAttribute("aria-pressed", String(other.dataset.class === chosen));
+        else other.hidden = !chosen;
+      }
+      filter(document.querySelector('[data-search="class-items"]'));
+    });
+  }
+
+  // What a bar is made of, under the pointer or for whoever comes by with the keyboard.
+  const tip = document.querySelector(".tip");
+  const show = (target, x, y) => {
+    tip.textContent = target.dataset.tip;
+    tip.hidden = false;
+    tip.style.left = `${Math.min(x + 14, innerWidth - tip.offsetWidth - 8)}px`;
+    tip.style.top = `${Math.min(y + 14, innerHeight - tip.offsetHeight - 8)}px`;
+  };
+  for (const target of all("[data-tip]")) {
+    target.addEventListener("pointermove", (event) => show(target, event.clientX, event.clientY));
+    target.addEventListener("focus", () => {
+      const { left, bottom } = target.getBoundingClientRect();
+      show(target, left, bottom);
+    });
+    for (const end of ["pointerleave", "blur"]) target.addEventListener(end, () => (tip.hidden = true));
+  }
 
   for (const button of all("[data-print]")) button.addEventListener("click", () => print());
 }
