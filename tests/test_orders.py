@@ -229,7 +229,7 @@ def test_the_demo_company_is_told_what_the_proposal_is_about(shops: Company, db:
             {"from": "CENTRAL", "to": "S001", "through": "TRANSIT"},
             {"from": "CENTRAL", "to": "S002", "through": "TRANSIT"},
         ],
-        "items": [{"no": "1001", "description": "Item 1001", "unit": ""}],
+        "items": [{"no": "1001", "description": "Item 1001", "unit": "PCS"}],
     }
     for number in ("TO005310", "TO000999", "1001"):
         shops.insert("Transfer Header", {"No_": number})

@@ -22,9 +22,26 @@ JOBS = [f"{COMPANY_DB} {task}" for task in ("backup", "ledger check", "maintenan
 AS_OF = dt.date(2026, 6, 30)
 BLANK_DATE = dt.datetime(1753, 1, 1)
 SALE, TRANSFER = 1, 4
+EVERYBODY = 2  # the sales type of a price or a discount
+
 type Row = dict[str, Any]
 type Value = str | int | float | Decimal | dt.date | None
 type Propose = Callable[..., dict[str, Row]]
+
+# Navision's fields in a price or discount line, by the names that the tests use. Any other name is that of the goods.
+PRICE_FIELDS = {
+    "sales_type": "Sales Type",
+    "sales_code": "Sales Code",
+    "first_day": "Starting Date",
+    "last_day": "Ending Date",
+    "minimum": "Minimum Quantity",
+    "variant": "Variant Code",
+    "currency": "Currency Code",
+    "unit": "Unit of Measure Code",
+    "takes_discount": "Allow Line Disc_",
+    "with_vat": "Price Includes VAT",
+    "type": "Type",
+}
 
 # Child tables first, so foreign keys never stand in the way.
 TABLES = (
@@ -44,6 +61,13 @@ TABLES = (
     "nav.[Transfer Header]",
     "nav.[Stockkeeping Unit]",
     "nav.[Item Cross Reference]",
+    "nav.[Sales Price]",
+    "nav.[Sales Line Discount]",
+    "nav.[Customer]",
+    "nav.[Customer Price Group]",
+    "nav.[Customer Discount Group]",
+    "nav.[Item Discount Group]",
+    "nav.[VAT Posting Setup]",
     "nav.[Item]",
     "nav.[Item Category]",
     "nav.[Vendor]",
@@ -157,11 +181,62 @@ class Company:
     def location(self, code: str) -> None:
         self.insert("Location", {"Code": code, "Name": f"Location {code}"})
 
-    def item(self, no: str, *, category: str = "TOYS", blocked: bool = False) -> None:
+    def item(  # noqa: PLR0913 - the fields of an item
+        self,
+        no: str,
+        *,
+        category: str = "TOYS",
+        blocked: bool = False,
+        price: int | Decimal = 0,
+        cost: int = 0,
+        discount_group: str = "",
+    ) -> None:
         self.insert(
             "Item",
-            {"No_": no, "Description": f"Item {no}", "Item Category Code": category, "Blocked": int(blocked)},
+            {
+                "No_": no,
+                "Description": f"Item {no}",
+                "Item Category Code": category,
+                "Blocked": int(blocked),
+                "Unit Price": price,
+                "Unit Cost": cost,
+                "Item Disc_ Group": discount_group,
+                "Price Includes VAT": 1,
+                "Base Unit of Measure": "PCS",
+                "VAT Prod_ Posting Group": "VAT20",
+            },
         )
+
+    def customer(
+        self, no: str, *, price_group: str = "", discount_group: str = "", takes_discount: bool = True
+    ) -> None:
+        self.insert(
+            "Customer",
+            {
+                "No_": no,
+                "Customer Price Group": price_group,
+                "Customer Disc_ Group": discount_group,
+                "VAT Bus_ Posting Group": "DOMESTIC",
+                "Allow Line Disc_": int(takes_discount),
+            },
+        )
+
+    def price(self, amount: int | Decimal, **fields: Value) -> None:
+        """A price line for item 1001, for everybody and all time unless told otherwise. PRICE_FIELDS has the names."""
+        blank: dict[str, Value] = {
+            "Item No_": "1001",
+            "Sales Type": EVERYBODY,
+            "Price Includes VAT": 1,
+            "Allow Line Disc_": 1,
+        }
+        named = {PRICE_FIELDS.get(name, "Item No_"): value for name, value in fields.items()}
+        self.insert("Sales Price", blank | {"Unit Price": amount} | named)
+
+    def discount(self, percent: int | Decimal, **fields: Value) -> None:
+        """The same for a discount line. Its goods are an item, or with type 1 an item discount group."""
+        blank: dict[str, Value] = {"Type": 0, "Code": "1001", "Sales Type": EVERYBODY}
+        named = {PRICE_FIELDS.get(name, "Code"): value for name, value in fields.items()}
+        self.insert("Sales Line Discount", blank | {"Line Discount _": percent} | named)
 
     def sku(  # noqa: PLR0913 - the fields of a stockkeeping unit
         self,
