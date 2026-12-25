@@ -2,7 +2,7 @@
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
 	jobs backup maintain drill restore deadlocks sql lint test check reset app app-test count \
 	release transfer bc-build bc-up bc-test bc-down prices tags price price-problems off-list \
-	orders at-risk rush collect margin reconcile causes post-cost
+	orders at-risk rush collect margin aged oldest reconcile causes post-cost
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -37,13 +37,14 @@ CUSTOMER ?= S001
 QUANTITY ?= 1
 ROLE ?= counter
 COPY ?= $(LAB_DB)_copy
+DAYS ?= 180
 comma := ,
 
 # Everyday commands use logins that can do their own work and nothing else. sa is left for setting up, restoring
 # and comparing. db/setup/logins.sql has the rights.
 LOGIN = sa
 export SQLCMDPASSWORD = $(MSSQL_SA_PASSWORD)
-REPORTS := stock turnover sheet card best margin reconcile causes \
+REPORTS := stock turnover sheet card best margin aged oldest reconcile causes \
 	prices tags price price-problems off-list orders at-risk
 $(REPORTS): LOGIN = nav_reports
 $(REPORTS): SQLCMDPASSWORD = $(NAV_REPORTS_PASSWORD)
@@ -89,6 +90,8 @@ help:
 	@echo "  best            what sold best in each store: make best FROM=2026-12-01 TO=2026-12-20"
 	@echo "The month"
 	@echo "  margin          what changed the margin: make margin FROM=2026-11-01 TO=2026-11-30 BY=category, store or item"
+	@echo "  aged            how long the stock has been in the company: make aged DATE=2026-11-30"
+	@echo "  oldest          the goods older than that, and where they sell: make oldest DAYS=180 STORE=S001"
 	@echo "  reconcile       the value of the stock against the general ledger: make reconcile DATE=2026-11-30"
 	@echo "  causes          why they differ, by place and days"
 	@echo "  post-cost       post the cost that waits to the general ledger"
@@ -191,6 +194,12 @@ best:
 
 margin:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.MarginChange $(PERIOD)$(GROUPED)"
+
+aged:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.AgedStock @OnDate = '$(DATE)'"
+
+oldest:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.OldestStock @OnDate = '$(DATE)', @OlderThan = $(DAYS), $(AT_STORE)"
 
 reconcile:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.StockAgainstLedger @OnDate = '$(DATE)'"

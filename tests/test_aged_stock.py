@@ -118,6 +118,58 @@ def test_costs_add_up_to_the_value_of_the_stock(places: Company, db: Database) -
     assert costs == [Decimal("3.33"), Decimal("3.34"), Decimal("3.33")]
 
 
+def test_the_summary_by_age(places: Company, db: Database) -> None:
+    places.insert("Item Category", {"Code": "TOYS", "Description": "Іграшки"})
+    ages = {0: 1, 30: 2, 31: 4, 90: 8, 91: 16, 180: 32, 181: 64, 365: 128, 366: 256}
+    for days, pieces in ages.items():
+        places.post("CENTRAL", pieces, JUNE_30 - days * DAY, cost=pieces)
+    rows = db.rows("EXEC rpt.AgedStock %s", JUNE_30)
+    assert [(row["GroupedBy"], row["Code"], row["Name"]) for row in rows] == [
+        ("category", "TOYS", "Іграшки"),
+        ("store", "CENTRAL", "Location CENTRAL"),
+    ]
+    parts = ("UpTo30Days", "UpTo90Days", "UpTo180Days", "UpTo365Days", "Older")
+    for row in rows:
+        assert (row["Quantity"], row["CostAmount"]) == (511, 511)
+        assert [row[part] for part in parts] == [3, 12, 48, 192, 256]
+        assert float(row["AverageDays"]) == pytest.approx(sum(d * n for d, n in ages.items()) / 511, abs=0.05)
+    # The list of the oldest goods begins where the summary does.
+    [old] = db.rows("EXEC rpt.OldestStock %s", JUNE_30)
+    assert old["CostAmount"] == rows[0]["UpTo365Days"] + rows[0]["Older"]
+
+
+def test_the_oldest_goods_and_who_sells_them(places: Company, db: Database) -> None:
+    places.item("1002")
+    places.post("CENTRAL", 30, dt.date(2025, 12, 1))
+    places.post("CENTRAL", 50, dt.date(2025, 12, 1), item="1002")
+    for order, store in (("TO1", "S001"), ("TO2", "S002")):
+        ship(places, order, 10, dt.date(2025, 12, 5))
+        receive(places, order, 10, dt.date(2025, 12, 8), store=store)
+    places.post("S001", -1, dt.date(2026, 2, 3))
+    places.post("S002", -7, june(20))
+    places.post("S001", 5, june(1))  # as many days old as is just not too old
+    rows = db.rows("EXEC rpt.OldestStock %s, @OlderThan = 200", JUNE_30)
+    assert [(row["LocationCode"], row["ItemNo"], row["Quantity"]) for row in rows] == [
+        ("CENTRAL", "1002", 50),
+        ("CENTRAL", "1001", 10),
+        ("S001", "1001", 9),
+        ("S002", "1001", 3),
+    ]
+    in_s001 = rows[2]
+    assert (in_s001["Days"], in_s001["ArrivedOn"], in_s001["HereSince"]) == (
+        211,
+        dt.date(2025, 12, 1),
+        dt.date(2025, 12, 8),
+    )
+    assert (in_s001["LastSold"], in_s001["SoldIn90Days"]) == (dt.date(2026, 2, 3), 0)
+    assert (in_s001["BestStore"], in_s001["SoldThere"]) == ("S002", 7)
+    assert (rows[3]["LastSold"], rows[3]["SoldIn90Days"], rows[3]["BestStore"]) == (june(20), 7, "")
+    assert (rows[0]["LastSold"], rows[0]["BestStore"]) == (None, "")
+    [only] = db.rows("EXEC rpt.OldestStock %s, @OlderThan = 210, @LocationCode = 'S001'", JUNE_30)
+    assert only == in_s001
+    assert db.rows("EXEC rpt.OldestStock %s, @OlderThan = 211", JUNE_30) == []
+
+
 # A few days of trade in one item: what is bought, shipped, received, sold and brought back, day after day.
 STEPS = st.lists(
     st.tuples(

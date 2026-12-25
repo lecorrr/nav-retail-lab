@@ -277,3 +277,125 @@ BEGIN
     OPTION (RECOMPILE, MAXDOP 4);
 END;
 GO
+
+-- The stock by how long the goods have been in the company: first of each category, then of each store.
+CREATE OR ALTER PROCEDURE rpt.AgedStock
+    @OnDate  date
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    CREATE TABLE #Arrival
+    (
+        LocationCode  nvarchar(10)    COLLATE DATABASE_DEFAULT NOT NULL,
+        ItemNo        nvarchar(20)    COLLATE DATABASE_DEFAULT NOT NULL,
+        VariantCode   nvarchar(10)    COLLATE DATABASE_DEFAULT NOT NULL,
+        ArrivedOn     date            NOT NULL,
+        HereSince     date            NOT NULL,
+        Quantity      decimal(19, 5)  NOT NULL,
+        CostAmount    decimal(19, 2)  NOT NULL
+    );
+    INSERT INTO #Arrival (LocationCode, ItemNo, VariantCode, ArrivedOn, HereSince, Quantity, CostAmount)
+    EXEC rpt.StockByArrival @OnDate = @OnDate;
+
+    SELECT
+        g.GroupedBy,
+        IIF(g.GroupedBy = 'category', i.[Item Category Code], a.LocationCode) AS Code,
+        IIF(g.GroupedBy = 'category', c.[Description], l.[Name]) AS Name,
+        SUM(a.Quantity) AS Quantity,
+        SUM(a.CostAmount) AS CostAmount,
+        SUM(IIF(d.Days <= 30, a.CostAmount, 0)) AS UpTo30Days,
+        SUM(IIF(d.Days BETWEEN 31 AND 90, a.CostAmount, 0)) AS UpTo90Days,
+        SUM(IIF(d.Days BETWEEN 91 AND 180, a.CostAmount, 0)) AS UpTo180Days,
+        SUM(IIF(d.Days BETWEEN 181 AND 365, a.CostAmount, 0)) AS UpTo365Days,
+        SUM(IIF(d.Days > 365, a.CostAmount, 0)) AS Older,
+        CAST(SUM(a.CostAmount * d.Days) / NULLIF(SUM(a.CostAmount), 0) AS decimal(9, 1)) AS AverageDays
+    FROM #Arrival AS a
+    LEFT JOIN nav.[Item] AS i ON i.[No_] = a.ItemNo
+    LEFT JOIN nav.[Item Category] AS c ON c.[Code] = i.[Item Category Code]
+    LEFT JOIN nav.[Location] AS l ON l.[Code] = a.LocationCode
+    CROSS APPLY (SELECT DATEDIFF(DAY, a.ArrivedOn, @OnDate) AS Days) AS d
+    CROSS JOIN (VALUES ('category'), ('store')) AS g (GroupedBy)
+    GROUP BY
+        g.GroupedBy,
+        IIF(g.GroupedBy = 'category', i.[Item Category Code], a.LocationCode),
+        IIF(g.GroupedBy = 'category', c.[Description], l.[Name])
+    ORDER BY g.GroupedBy, Code;
+END;
+GO
+
+-- The goods that have been in the company for more than so many days, those with the most money in them first. It says
+-- since when they are where they are, when one was last sold there, and which other store sells them best.
+CREATE OR ALTER PROCEDURE rpt.OldestStock
+    @OnDate        date,
+    @OlderThan     int = 180,
+    @LocationCode  nvarchar(10) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    CREATE TABLE #Arrival
+    (
+        LocationCode  nvarchar(10)    COLLATE DATABASE_DEFAULT NOT NULL,
+        ItemNo        nvarchar(20)    COLLATE DATABASE_DEFAULT NOT NULL,
+        VariantCode   nvarchar(10)    COLLATE DATABASE_DEFAULT NOT NULL,
+        ArrivedOn     date            NOT NULL,
+        HereSince     date            NOT NULL,
+        Quantity      decimal(19, 5)  NOT NULL,
+        CostAmount    decimal(19, 2)  NOT NULL
+    );
+    INSERT INTO #Arrival (LocationCode, ItemNo, VariantCode, ArrivedOn, HereSince, Quantity, CostAmount)
+    EXEC rpt.StockByArrival @OnDate = @OnDate;
+
+    WITH Old AS
+    (
+        SELECT
+            LocationCode, ItemNo, MIN(ArrivedOn) AS ArrivedOn, MIN(HereSince) AS HereSince, SUM(Quantity) AS Quantity,
+            SUM(CostAmount) AS CostAmount
+        FROM #Arrival
+        WHERE
+            DATEDIFF(DAY, ArrivedOn, @OnDate) > @OlderThan
+            AND (@LocationCode IS NULL OR LocationCode = @LocationCode)
+        GROUP BY LocationCode, ItemNo
+    ),
+    Sold AS
+    (
+        SELECT
+            t.[Item No_] AS ItemNo,
+            t.[Location Code] AS LocationCode,
+            MAX(t.[Posting Date]) AS LastSold,
+            -SUM(IIF(t.[Posting Date] > DATEADD(DAY, -90, @OnDate), t.[Quantity], 0)) AS SoldIn90Days
+        FROM nav.[Value Entry Totals] AS t
+        WHERE
+            t.[Item Ledger Entry Type] = 1
+            AND t.[Posting Date] < DATEADD(DAY, 1, @OnDate)
+            AND t.[Item No_] IN (SELECT ItemNo FROM Old)
+        GROUP BY t.[Item No_], t.[Location Code]
+    )
+    SELECT
+        o.LocationCode,
+        o.ItemNo,
+        i.[Description] AS ItemDescription,
+        o.Quantity,
+        o.CostAmount,
+        DATEDIFF(DAY, o.ArrivedOn, @OnDate) AS Days,
+        o.ArrivedOn,
+        o.HereSince,
+        CAST(s.LastSold AS date) AS LastSold,
+        CAST(COALESCE(s.SoldIn90Days, 0) AS decimal(19, 5)) AS SoldIn90Days,
+        COALESCE(b.LocationCode, N'') AS BestStore,
+        CAST(COALESCE(b.SoldIn90Days, 0) AS decimal(19, 5)) AS SoldThere
+    FROM Old AS o
+    LEFT JOIN nav.[Item] AS i ON i.[No_] = o.ItemNo
+    LEFT JOIN Sold AS s ON s.ItemNo = o.ItemNo AND s.LocationCode = o.LocationCode
+    OUTER APPLY
+        (
+            SELECT TOP (1) x.LocationCode, x.SoldIn90Days
+            FROM Sold AS x
+            WHERE x.ItemNo = o.ItemNo AND x.LocationCode <> o.LocationCode AND x.SoldIn90Days > 0
+            ORDER BY x.SoldIn90Days DESC, x.LocationCode ASC
+        ) AS b
+    ORDER BY o.CostAmount DESC, o.LocationCode ASC, o.ItemNo ASC
+    OPTION (RECOMPILE, MAXDOP 4);
+END;
+GO

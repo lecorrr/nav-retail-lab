@@ -214,6 +214,21 @@ def test_after_the_batch_job_nothing_waits(tiny: Database) -> None:
     assert after == before
 
 
+@pytest.mark.parametrize("on", [dt.date(2026, 11, 15), LAST_SUNDAY])
+def test_the_age_reports_have_all_the_stock_there_is(tiny: Database, on: dt.date) -> None:
+    value: dict[str, Decimal] = {}
+    for row in tiny.rows("EXEC rpt.StockOnDate %s", on):
+        value[row["LocationCode"]] = value.get(row["LocationCode"], Decimal(0)) + row["CostAmount"]
+    aged = tiny.rows("EXEC rpt.AgedStock %s", on)
+    assert {row["Code"]: row["CostAmount"] for row in aged if row["GroupedBy"] == "store"} == value
+    assert sum(row["CostAmount"] for row in aged if row["GroupedBy"] == "category") == sum(value.values())
+    parts = ("UpTo30Days", "UpTo90Days", "UpTo180Days", "UpTo365Days", "Older")
+    assert all(sum(row[part] for part in parts) == row["CostAmount"] for row in aged)
+    # The first goods came five days before the first Monday.
+    oldest = max(row["Days"] for row in tiny.rows("EXEC rpt.OldestStock %s, @OlderThan = 30", on))
+    assert oldest <= (on - dt.date(2026, 9, 23)).days
+
+
 def test_the_margin_report_has_all_the_sales_there_are(tiny: Database) -> None:
     [sold] = tiny.rows(
         "SELECT SUM([Sales Amount (Actual)]) AS sales, SUM([Sales Amount (Actual)] + [Cost Amount (Actual)]) AS margin"
