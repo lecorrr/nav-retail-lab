@@ -8,5 +8,6 @@ __pycache__/
 .hypothesis/
 *.bak
 stocktaking/build/
+reports/months/
 business-central/.cache/
 *.lps

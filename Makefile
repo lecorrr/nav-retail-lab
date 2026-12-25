@@ -2,7 +2,7 @@
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
 	jobs backup maintain drill restore deadlocks sql lint test check reset app app-test count \
 	release transfer bc-build bc-up bc-test bc-down prices tags price price-problems off-list \
-	orders at-risk rush collect margin abc matrix aged oldest reconcile causes post-cost
+	orders at-risk rush collect margin abc matrix aged oldest reconcile causes post-cost month
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -39,6 +39,7 @@ ROLE ?= counter
 COPY ?= $(LAB_DB)_copy
 WEEKS ?= 26
 DAYS ?= 180
+MONTH ?= 2026-11
 comma := ,
 
 # Everyday commands use logins that can do their own work and nothing else. sa is left for setting up, restoring
@@ -92,6 +93,7 @@ help:
 	@echo "  card            every movement of an item: make card ITEM=100001 STORE=S001"
 	@echo "  best            what sold best in each store: make best FROM=2026-12-01 TO=2026-12-20"
 	@echo "The month"
+	@echo "  month           its reports as an Excel workbook and a web page: make month MONTH=2026-11 AGAINST=2026-10"
 	@echo "  margin          what changed the margin: make margin FROM=2026-11-01 TO=2026-11-30 BY=category, store or item"
 	@echo "  abc             every item with its letters: A to C by sales, X to Z by how evenly it sells"
 	@echo "  matrix          what each of these classes sells, and what it has in stock"
@@ -220,6 +222,10 @@ causes:
 
 post-cost:
 	$(SQLCMD) -d $(LAB_DB) -Q "EXEC sim.PostInventoryCost"
+
+# The workbook and the page, in reports/months.
+month: settings
+	uv run python reports/month.py $(MONTH) $(if $(AGAINST),--against=$(AGAINST))
 
 prices:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.PriceList @OnDate = '$(DATE)', $(BUYER)"

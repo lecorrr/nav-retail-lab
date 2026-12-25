@@ -1,17 +1,21 @@
-"""The figures of a month: for which days they are, and how they are said in a few sentences."""
+"""What `make month` reads, for which days, and how it is said in a few sentences."""
 
 from __future__ import annotations
 
 import dataclasses
 import datetime as dt
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
+import month as program
+import openpyxl
 import pytest
 import words
-from conftest import Company, Database, Row
+from conftest import COMPANY_DB, Company, Database, Row
 from figures import Figures, Month, NothingSold, Period, periods, read
 from made_up_month import NOVEMBER, OCTOBER, account, aged, made_up_month, margin, whole
+from openpyxl.worksheet.worksheet import Worksheet
 
 SHOP_VIEWS = ("category", "store", "item")
 
@@ -206,3 +210,50 @@ def test_cost_on_another_account(on_282: int, beginning: str) -> None:
     sentence = plain(words.ledger_sentence(dataclasses.replace(made_up_month(), accounts=accounts)))
     assert sentence.startswith(beginning)
     assert sentence.endswith("Головна причина: на іншому рахунку.")
+
+
+# The program
+
+
+def column(sheet: Worksheet, name: str) -> list[Any]:
+    """The cells under a heading, without the total."""
+    [index] = [cell.column for cell in sheet[5] if cell.value == name]
+    return [row[0].value for row in sheet.iter_rows(min_row=6, min_col=index, max_col=index)]
+
+
+def test_the_files_have_the_figures_of_the_reports(
+    tiny: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NAVLAB_DATABASE", COMPANY_DB)
+    assert program.main(["2026-11", "--folder", str(tmp_path)]) == 0
+    stores = tiny.rows("EXEC rpt.MarginChange '20261101', '20261130', @By = 'store'")
+    accounts = tiny.rows("EXEC rpt.StockAgainstLedger '20261130'")
+    stock = float(sum(row["StockValue"] for row in accounts))
+
+    book = openpyxl.load_workbook(tmp_path / "2026-11.xlsx", data_only=True)
+    assert column(book["Маржа, магазини"], "Маржа, листопад 2026") == [float(row["MarginNow"]) for row in stores]
+    for sheet, name in (("Вік, категорії", "Вартість"), ("Вік, магазини", "Вартість"), ("Головна книга", "На складі")):
+        assert sum(column(book[sheet], name)) == pytest.approx(stock)
+    assert column(book["Головна книга"], "Не пояснено") == [0, 0, 0]
+
+    page = (tmp_path / "2026-11.html").read_text(encoding="utf-8")
+    assert words.money(sum(row["MarginNow"] for row in stores)) in page
+    assert words.money(sum(row["Difference"] for row in accounts)) in page
+
+
+@pytest.mark.parametrize("month", ["2025-11", "2027-01"])
+def test_a_month_without_sales(
+    tiny: Database, month: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The month before the company opened, and one that is still ahead."""
+    monkeypatch.setenv("NAVLAB_DATABASE", COMPANY_DB)
+    assert program.main([month, "--folder", str(tmp_path)]) == 1
+    assert f"Nothing was sold in {month}" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("text", ["2026-13", "11.2026", "2026-1", "листопад"])
+def test_what_is_not_a_month_is_refused(text: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        program.main([text])
+    assert "Write it as 2026-11" in capsys.readouterr().err

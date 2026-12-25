@@ -38,6 +38,18 @@ jobs:
           make load SCALE=small
           make verify
           make proposal
+      - name: The month, and the stock against the general ledger
+        run: |
+          make margin abc matrix aged oldest reconcile causes > /dev/null
+          make month
+          make month MONTH=2026-12 AGAINST=2025-12
+          make post-cost
+          make verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: month
+          path: reports/months
+          if-no-files-found: error
       - name: Prices, and 200 customers after the last pieces
         run: |
           make prices tags price price-problems off-list > /dev/null

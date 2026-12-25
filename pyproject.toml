@@ -37,7 +37,7 @@ select = [
 ignore = ["DTZ001", "PLR2004", "RUF001", "RUF002", "RUF003", "S101", "S608"]
 
 [tool.ruff.lint.per-file-ignores]
-"{business-central/tools,webshop}/**" = ["T201"]
+"{business-central/tools,reports,webshop}/**" = ["T201"]
 
 [tool.mypy]
 strict = true

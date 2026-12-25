@@ -396,8 +396,8 @@ def db(server: None) -> Iterator[Database]:
 
 @pytest.fixture(scope="module")
 def tiny(server: None) -> Iterator[Database]:
-    """Three stores, 60 items, twelve weeks. The tests that share it only read, and come before the
-    ones with the db fixture, which empties the database."""
+    """Three stores, 60 items, twelve weeks. The tests that share it only read, and none with the db fixture comes
+    between them: that one empties the database."""
     database = Database()
     database.clear()
     database.run("EXEC sim.LoadCompany @ScaleName = 'tiny'")
