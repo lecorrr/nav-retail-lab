@@ -45,6 +45,8 @@ PRICE_FIELDS = {
 
 # Child tables first, so foreign keys never stand in the way.
 TABLES = (
+    "web.OfferedPrice",
+    "web.OfferedStock",
     "web.WebOrderLine",
     "web.WebOrder",
     "web.ServingLocation",

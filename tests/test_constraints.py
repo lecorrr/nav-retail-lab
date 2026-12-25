@@ -71,6 +71,8 @@ GOOD: dict[str, dict[str, Value]] = {
         "LineDiscountPercent": 10,
         "LineAmount": 180,
     },
+    "web.OfferedPrice": {"ItemNo": "1001", "UnitPrice": 100, "LineDiscountPercent": 10, "Price": 90, "IsForSale": 1},
+    "web.OfferedStock": {"LocationCode": "S001", "ItemNo": "1001", "VariantCode": "", "AvailableQty": 1},
 }
 # What each constraint is there for: the table, and the fields that make a good row a bad one.
 BAD: dict[str, tuple[str, dict[str, Value]]] = {
@@ -117,6 +119,11 @@ BAD: dict[str, tuple[str, dict[str, Value]]] = {
     "CK_WebOrderLine_LineDiscountPercent": ("web.WebOrderLine", {"LineDiscountPercent": 101}),
     "CK_WebOrderLine_LineAmount": ("web.WebOrderLine", {"LineAmount": -1}),
     "CK_WebOrderLine_PostedQty": ("web.WebOrderLine", {"PostedQty": 3}),
+    "CK_OfferedPrice_UnitPrice": ("web.OfferedPrice", {"UnitPrice": 0}),
+    "CK_OfferedPrice_LineDiscountPercent": ("web.OfferedPrice", {"LineDiscountPercent": -1}),
+    "CK_OfferedPrice_Price": ("web.OfferedPrice", {"Price": -1}),
+    "FK_OfferedStock_ServingLocation": ("web.OfferedStock", {"LocationCode": "S009"}),
+    "CK_OfferedStock_AvailableQty": ("web.OfferedStock", {"AvailableQty": -1}),
 }
 PARENTS = {
     "repl.ProposalLine": ("repl.Proposal", "ProposalId"),
@@ -125,6 +132,7 @@ PARENTS = {
     "cnt.StockCountLine": ("cnt.StockCount", "StockCountId"),
     "web.WebOrder": ("web.ServingLocation", "LocationCode"),
     "web.WebOrderLine": ("web.WebOrder", "WebOrderId"),
+    "web.OfferedStock": ("web.ServingLocation", "LocationCode"),
 }
 SCHEMAS = "('repl', 'cnt', 'web')"
 

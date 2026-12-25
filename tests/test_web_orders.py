@@ -678,6 +678,7 @@ def test_the_shop_works_with_orders_and_sees_no_table(web_login: Shop) -> None:
     assert web_login.status("W-1") == "Cancelled"
     forbidden: list[tuple[str, tuple[Value, ...]]] = [
         ("EXEC web.SettleOrders", ()),
+        ("EXEC web.RefreshOffers", ()),
         ("SELECT * FROM web.FreeStock(N'S001', N'1001', N'')", ()),
         ("SELECT * FROM web.WebOrder", ()),
         ("SELECT * FROM stock.Promised", ()),

@@ -17,7 +17,7 @@ ALLOWED = {
     "nav_operator": {"EXEC ops.CheckLedgers", "EXEC ops.SlowStatements"},
     "nav_counter": {"EXEC cnt.ListOpenCounts"},
     "nav_supervisor": {"EXEC cnt.ListOpenCounts", "EXEC cnt.ListLocations"},
-    "nav_webshop": {"EXEC web.ListLocations"},
+    "nav_webshop": {"EXEC web.ListLocations", "EXEC web.ListPrices", "EXEC web.ListStock"},
 }
 FOR_NOBODY = {
     "SELECT TOP (1) 1 AS x FROM nav.[Item]",
