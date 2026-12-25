@@ -2,7 +2,7 @@
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
 	jobs backup maintain drill restore deadlocks sql lint test check reset app app-test count \
 	release transfer bc-build bc-up bc-test bc-down prices tags price price-problems off-list \
-	orders at-risk rush collect post-cost
+	orders at-risk rush collect reconcile causes post-cost
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -42,7 +42,8 @@ COPY ?= $(LAB_DB)_copy
 # and comparing. db/setup/logins.sql has the rights.
 LOGIN = sa
 export SQLCMDPASSWORD = $(MSSQL_SA_PASSWORD)
-REPORTS := stock turnover sheet card best prices tags price price-problems off-list orders at-risk
+REPORTS := stock turnover sheet card best reconcile causes \
+	prices tags price price-problems off-list orders at-risk
 $(REPORTS): LOGIN = nav_reports
 $(REPORTS): SQLCMDPASSWORD = $(NAV_REPORTS_PASSWORD)
 proposal release: LOGIN = nav_planner
@@ -66,6 +67,8 @@ BUYER = @CustomerNo = N'$(CUSTOMER)', @DiscountGroupCode = $(if $(CARD),N'$(CARD
 # The lab's new prices begin on the Monday after its last day of trade.
 prices tags price price-problems: DATE = 2026-12-21
 off-list: FROM = 2026-12-01
+# The last whole month.
+reconcile causes: DATE = 2026-11-30
 
 help:
 	@echo "Setting up"
@@ -81,6 +84,8 @@ help:
 	@echo "  card            every movement of an item: make card ITEM=100001 STORE=S001"
 	@echo "  best            what sold best in each store: make best FROM=2026-12-01 TO=2026-12-20"
 	@echo "The month"
+	@echo "  reconcile       the value of the stock against the general ledger: make reconcile DATE=2026-11-30"
+	@echo "  causes          why they differ, by place and days"
 	@echo "  post-cost       post the cost that waits to the general ledger"
 	@echo "Prices"
 	@echo "  prices          what a customer pays for everything: make prices CUSTOMER=S001 DATE=2026-12-21 CARD=CLUB"
@@ -178,6 +183,12 @@ card:
 
 best:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.BestSellers $(PERIOD)"
+
+reconcile:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.StockAgainstLedger @OnDate = '$(DATE)'"
+
+causes:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.LedgerDifferences @OnDate = '$(DATE)'"
 
 post-cost:
 	$(SQLCMD) -d $(LAB_DB) -Q "EXEC sim.PostInventoryCost"
