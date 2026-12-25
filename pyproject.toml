@@ -11,10 +11,13 @@ requires-python = ">=3.13"
 dev = [
     "hypothesis>=6.120",
     "mypy>=1.14",
+    "openpyxl>=3.1",
     "pymssql>=2.3.8",
     "pytest>=9.0",
     "ruff>=0.9",
     "sqlfluff>=4.0",
+    "types-openpyxl>=3.1",
+    "xlsxwriter>=3.2",
 ]
 
 [tool.uv]
@@ -41,7 +44,7 @@ files = ["tests", "business-central/tools", "reports", "webshop"]
 mypy_path = "tests:business-central/tools:reports:webshop"
 
 [[tool.mypy.overrides]]
-module = "pymssql"
+module = ["pymssql", "xlsxwriter.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
