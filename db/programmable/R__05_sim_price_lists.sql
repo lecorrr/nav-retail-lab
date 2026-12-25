@@ -1,4 +1,4 @@
--- What the company's goods cost whom. The promotions of the weeks that are over are
+-- What the company's goods cost whom, and where web orders are served. The promotions of the weeks that are over are
 -- those that the sales were posted at. What is new begins on the Monday after the last day of trade: dearer goods,
 -- prices of their own for the stores in Kyiv, a sale before New Year, and next week's promotions.
 CREATE OR ALTER PROCEDURE sim.CreatePriceLists
@@ -122,6 +122,12 @@ BEGIN
         (
             SELECT CAST(IIF(l.Price >= 100, ROUND(l.Price, -1) - 1, ROUND(l.Price, 0)) AS decimal(9, 2)) AS Price
         ) AS r;
+
+    -- A store keeps one piece of everything back, and an order for three days. The warehouse keeps nothing back.
+    INSERT INTO web.ServingLocation (LocationCode, TakesOrders, KeepBackQty, KeepDays)
+    SELECT [Code], 1, IIF([Code] = N'CENTRAL', 0, 1), IIF([Code] = N'CENTRAL', 7, 3)
+    FROM nav.[Location]
+    WHERE [Use As In-Transit] = 0;
 
     COMMIT TRANSACTION;
 END;

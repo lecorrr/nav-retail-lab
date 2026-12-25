@@ -2,7 +2,7 @@
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
 	jobs backup maintain drill restore deadlocks sql lint test check reset app app-test count \
 	release transfer bc-build bc-up bc-test bc-down prices tags price price-problems off-list orders \
-	at-risk
+	at-risk collect
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -89,6 +89,7 @@ help:
 	@echo "Web orders"
 	@echo "  orders          what the stores have to put aside: make orders STORE=S001"
 	@echo "  at-risk         orders whose goods are no longer there"
+	@echo "  collect         every customer comes for his order, and Navision's ledger gets the sales"
 	@echo "Replenishment"
 	@echo "  proposal        what the stores need as of a day: make proposal DATE=2026-12-20"
 	@echo "  release         release the newest proposal, so that its goods count as on their way"
@@ -193,6 +194,10 @@ orders:
 
 at-risk:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.WebOrdersAtRisk"
+
+collect:
+	$(SQLCMD) -d $(LAB_DB) -Q "EXEC sim.CollectWebOrders $(AT_STORE)"
+	$(call run_job,web orders)
 
 proposal:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC repl.CreateProposal @AsOfDate = '$(DATE)'"

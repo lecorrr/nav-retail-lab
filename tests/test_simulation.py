@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 from decimal import ROUND_HALF_UP, Decimal
 
 import pymssql
@@ -152,6 +153,37 @@ def test_stock_on_a_date_agrees_with_the_ledgers(tiny: Database, day: dt.date) -
         key: left for key, left in quantity.items() if left
     }
     assert sum(row["CostAmount"] for row in reported) == sum(cost.values())
+
+
+def test_collected_web_orders_leave_the_books_in_order(db: Database) -> None:
+    """From the shop's pages to Navision's ledger: what was ordered is gone, and nothing else."""
+    db.run("EXEC sim.LoadCompany @ScaleName = 'tiny'")
+    db.run("EXEC web.RefreshOffers")
+    offered = db.rows("EXEC web.ListStock")
+    before = {(row["LocationCode"], row["ItemNo"]): row["AvailableQty"] for row in offered}
+    ordered: dict[tuple[str, str], int] = {}
+    for number, (place, item) in enumerate([*sorted(before)[::5]] * 2):
+        line = {"itemNo": item, "quantity": min(before[place, item] // 2, 9)}
+        if not line["quantity"]:
+            continue
+        order = {"orderNo": f"W-{number}", "customerNo": "WEB", "discountGroup": "CLUB", "locationCode": place}
+        [quote] = db.rows("EXEC web.QuoteOrder %s", json.dumps(order | {"lines": [line]}))
+        paid = line | {"amount": float(quote["LineAmount"])}
+        [placed] = db.rows("EXEC web.PlaceOrder %s", json.dumps(order | {"lines": [paid]}))
+        assert placed["Status"] == "Open"
+        ordered[place, item] = ordered.get((place, item), 0) + placed["Quantity"]
+    assert len(ordered) > 5
+    [message] = db.messages("EXEC sim.CollectWebOrders")
+    assert message.endswith(f"collected, {sum(ordered.values())} pieces")
+    assert db.rows("EXEC ops.CheckLedgers") == []
+    db.run("EXEC web.SettleOrders")
+    db.run("EXEC web.RefreshOffers")
+    assert db.rows("SELECT DISTINCT Status FROM web.WebOrder") == [{"Status": "Done"}]
+    after = {(row["LocationCode"], row["ItemNo"]): row["AvailableQty"] for row in db.rows("EXEC web.ListStock")}
+    assert after == {key: quantity - ordered.get(key, 0) for key, quantity in before.items()}
+    # Every one of them paid less than the store's list says, thanks to the card or to the web shop's own prices.
+    paid_less = db.rows("EXEC rpt.SalesOffPriceList '20261221', '20991231'")
+    assert all(row["Difference"] < 0 for row in paid_less)
 
 
 def test_the_same_seed_gives_the_same_company(db: Database) -> None:
