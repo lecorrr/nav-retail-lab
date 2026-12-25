@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import threading
 from collections.abc import Callable, Iterator, Mapping
 from decimal import Decimal
 from typing import Any
@@ -102,6 +103,29 @@ class Database:
 
     def close(self) -> None:
         self.connection.close()
+
+
+def at_once(work: list[Callable[[Database], None]]) -> list[pymssql.Error]:
+    """Every piece of work gets a connection of its own and starts together with the others. Returns what failed."""
+    start = threading.Barrier(len(work))
+    failures: list[pymssql.Error] = []
+
+    def run(piece: Callable[[Database], None]) -> None:
+        connection = Database()
+        try:
+            start.wait()
+            piece(connection)
+        except pymssql.Error as failure:
+            failures.append(failure)
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=run, args=(piece,)) for piece in work]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return failures
 
 
 class Company:

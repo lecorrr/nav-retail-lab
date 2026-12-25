@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from decimal import Decimal
 from typing import Any
 
 import pymssql
 import pytest
-from conftest import COMPANY_DB, Company, Database, Row
+from conftest import COMPANY_DB, Company, Database, Row, at_once
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
@@ -133,40 +132,26 @@ def test_a_scan_sent_twice_is_stored_once(count: Count) -> None:
     assert count.differences() == {}
 
 
-def send_at_once(parcels: list[tuple[int, list[list[dict[str, object]]]]]) -> list[pymssql.Error]:
-    """Every parcel is an app with a connection of its own: a count, and the batches for it. Returns what failed."""
-    start = threading.Barrier(len(parcels))
-    failures: list[pymssql.Error] = []
+def app(count: int, batches: list[list[dict[str, object]]]) -> Callable[[Database], None]:
+    """An app that sends its batches one after the other."""
 
-    def send(count: int, batches: list[list[dict[str, object]]]) -> None:
-        connection = Database()
-        try:
-            start.wait()
-            for batch in batches:
-                connection.rows("EXEC cnt.RecordScans %d, %s", count, json.dumps(batch))
-        except pymssql.Error as failure:
-            failures.append(failure)
-        finally:
-            connection.close()
+    def sends(connection: Database) -> None:
+        for batch in batches:
+            connection.rows("EXEC cnt.RecordScans %d, %s", count, json.dumps(batch))
 
-    threads = [threading.Thread(target=send, args=parcel) for parcel in parcels]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    return failures
+    return sends
 
 
 def test_the_same_scans_sent_from_several_connections_at_once_are_stored_once(count: Count, db: Database) -> None:
     scans = [count.make() for _ in range(200)]
-    assert send_at_once([(count.no, [scans] * 5)] * 4) == []
+    assert at_once([app(count.no, [scans] * 5)] * 4) == []
     assert db.value("SELECT COUNT(*) FROM cnt.Scan") == 200
 
 
 def test_everybody_can_send_at_once_as_after_an_outage(count: Count, db: Database) -> None:
     other = db.value("EXEC cnt.StartCount N'S002', N'Тарас'")
-    parcels = [(no, [[count.make() for _ in range(200)] for _ in range(10)]) for no in [count.no, other] * 4]
-    assert send_at_once(parcels) == []
+    apps = [app(no, [[count.make() for _ in range(200)] for _ in range(10)]) for no in [count.no, other] * 4]
+    assert at_once(apps) == []
     assert db.value("SELECT COUNT(*) FROM cnt.Scan") == 8 * 10 * 200
 
 
