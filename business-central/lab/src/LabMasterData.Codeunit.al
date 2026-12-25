@@ -23,13 +23,13 @@ codeunit 50120 "Lab Master Data"
         Element: JsonToken;
     begin
         Document.ReadFrom(masterData);
-        foreach Element in ArrayOf(Document, 'locations') do
+        foreach Element in Document.GetArray('locations') do
             LoadLocation(Element.AsObject());
-        foreach Element in ArrayOf(Document, 'routes') do
+        foreach Element in Document.GetArray('routes') do
             LoadRoute(Element.AsObject());
-        foreach Element in ArrayOf(Document, 'items') do
+        foreach Element in Document.GetArray('items') do
             LoadItem(Element.AsObject());
-        NumberTransferOrders(CopyStr(TextOf(Document, 'nextTransferOrderNo'), 1, 20));
+        NumberTransferOrders(CopyStr(Document.GetText('nextTransferOrderNo'), 1, 20));
     end;
 
     local procedure LoadLocation(Values: JsonObject)
@@ -37,13 +37,13 @@ codeunit 50120 "Lab Master Data"
         Location: Record Location;
         LocationCode: Code[10];
     begin
-        LocationCode := CopyStr(TextOf(Values, 'code'), 1, MaxStrLen(LocationCode));
+        LocationCode := CopyStr(Values.GetText('code'), 1, MaxStrLen(LocationCode));
         if not Location.Get(LocationCode) then begin
             Location.Code := LocationCode;
             Location.Insert(true);
         end;
-        Location.Validate(Name, CopyStr(TextOf(Values, 'name'), 1, MaxStrLen(Location.Name)));
-        Location.Validate("Use As In-Transit", ValueOf(Values, 'isInTransit').AsBoolean());
+        Location.Validate(Name, CopyStr(Values.GetText('name'), 1, MaxStrLen(Location.Name)));
+        Location.Validate("Use As In-Transit", Values.GetBoolean('isInTransit'));
         Location.Modify(true);
     end;
 
@@ -52,14 +52,14 @@ codeunit 50120 "Lab Master Data"
         TransferRoute: Record "Transfer Route";
         FromCode, ToCode : Code[10];
     begin
-        FromCode := CopyStr(TextOf(Values, 'from'), 1, MaxStrLen(FromCode));
-        ToCode := CopyStr(TextOf(Values, 'to'), 1, MaxStrLen(ToCode));
+        FromCode := CopyStr(Values.GetText('from'), 1, MaxStrLen(FromCode));
+        ToCode := CopyStr(Values.GetText('to'), 1, MaxStrLen(ToCode));
         if not TransferRoute.Get(FromCode, ToCode) then begin
             TransferRoute.Validate("Transfer-from Code", FromCode);
             TransferRoute.Validate("Transfer-to Code", ToCode);
             TransferRoute.Insert(true);
         end;
-        TransferRoute.Validate("In-Transit Code", CopyStr(TextOf(Values, 'through'), 1, MaxStrLen(TransferRoute."In-Transit Code")));
+        TransferRoute.Validate("In-Transit Code", CopyStr(Values.GetText('through'), 1, MaxStrLen(TransferRoute."In-Transit Code")));
         TransferRoute.Modify(true);
     end;
 
@@ -70,8 +70,8 @@ codeunit 50120 "Lab Master Data"
         ItemNo: Code[20];
         UnitCode: Code[10];
     begin
-        ItemNo := CopyStr(TextOf(Values, 'no'), 1, MaxStrLen(ItemNo));
-        UnitCode := CopyStr(TextOf(Values, 'unit'), 1, MaxStrLen(UnitCode));
+        ItemNo := CopyStr(Values.GetText('no'), 1, MaxStrLen(ItemNo));
+        UnitCode := CopyStr(Values.GetText('unit'), 1, MaxStrLen(UnitCode));
         if not UnitOfMeasure.Get(UnitCode) then begin
             UnitOfMeasure.Code := UnitCode;
             UnitOfMeasure.Insert(true);
@@ -80,7 +80,7 @@ codeunit 50120 "Lab Master Data"
             Item."No." := ItemNo;
             Item.Insert(true);
         end;
-        Item.Validate(Description, CopyStr(TextOf(Values, 'description'), 1, MaxStrLen(Item.Description)));
+        Item.Validate(Description, CopyStr(Values.GetText('description'), 1, MaxStrLen(Item.Description)));
         Item.Validate("Base Unit of Measure", UnitCode);
         Item.Modify(true);
     end;
@@ -112,26 +112,5 @@ codeunit 50120 "Lab Master Data"
             NoSeriesLine.Validate("Starting No.", NextNo);
             NoSeriesLine.Modify(true);
         end;
-    end;
-
-    local procedure ArrayOf(Values: JsonObject; Name: Text): JsonArray
-    var
-        Found: JsonToken;
-    begin
-        Values.Get(Name, Found);
-        exit(Found.AsArray());
-    end;
-
-    local procedure ValueOf(Values: JsonObject; Name: Text): JsonValue
-    var
-        Found: JsonToken;
-    begin
-        Values.Get(Name, Found);
-        exit(Found.AsValue());
-    end;
-
-    local procedure TextOf(Values: JsonObject; Name: Text): Text
-    begin
-        exit(ValueOf(Values, Name).AsText());
     end;
 }
