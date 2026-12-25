@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
 	jobs backup maintain drill restore deadlocks sql lint test check reset app app-test count \
-	release transfer bc-build bc-up bc-test bc-down
+	release transfer bc-build bc-up bc-test bc-down prices tags price price-problems off-list
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -32,6 +32,8 @@ DATE ?= 2026-12-20
 FROM ?= 2026-01-01
 TO ?= 2026-12-20
 ITEM ?= 100001
+CUSTOMER ?= S001
+QUANTITY ?= 1
 ROLE ?= counter
 COPY ?= $(LAB_DB)_copy
 
@@ -39,8 +41,9 @@ COPY ?= $(LAB_DB)_copy
 # and comparing. db/setup/logins.sql has the rights.
 LOGIN = sa
 export SQLCMDPASSWORD = $(MSSQL_SA_PASSWORD)
-stock turnover sheet card best: LOGIN = nav_reports
-stock turnover sheet card best: SQLCMDPASSWORD = $(NAV_REPORTS_PASSWORD)
+REPORTS := stock turnover sheet card best prices tags price price-problems off-list
+$(REPORTS): LOGIN = nav_reports
+$(REPORTS): SQLCMDPASSWORD = $(NAV_REPORTS_PASSWORD)
 proposal release: LOGIN = nav_planner
 proposal release: SQLCMDPASSWORD = $(NAV_PLANNER_PASSWORD)
 verify slow jobs backup maintain drill deadlocks: LOGIN = nav_operator
@@ -54,7 +57,13 @@ COMPOSE := docker compose
 IN_SQL := $(COMPOSE) exec -T -e LC_ALL=C.UTF-8 -e SQLCMDPASSWORD $(SQL_PASSWORDS:%=-e %) sql
 SQLCMD = $(IN_SQL) /opt/mssql-tools18/bin/sqlcmd -C -I -b -r1 -S localhost -U $(LOGIN)
 TABLE := -W -s "|"
-PERIOD = @FromDate = '$(FROM)', @ToDate = '$(TO)', @LocationCode = $(if $(STORE),N'$(STORE)',NULL)
+AT_STORE = @LocationCode = $(if $(STORE),N'$(STORE)',NULL)
+PERIOD = @FromDate = '$(FROM)', @ToDate = '$(TO)', $(AT_STORE)
+BUYER = @CustomerNo = N'$(CUSTOMER)', @DiscountGroupCode = $(if $(CARD),N'$(CARD)',NULL)
+
+# The lab's new prices begin on the Monday after its last day of trade.
+prices tags price price-problems: DATE = 2026-12-21
+off-list: FROM = 2026-12-01
 
 help:
 	@echo "Setting up"
@@ -69,6 +78,12 @@ help:
 	@echo "  sheet           what came, went and was left: make sheet FROM=2026-11-01 TO=2026-11-30 STORE=S001"
 	@echo "  card            every movement of an item: make card ITEM=100001 STORE=S001"
 	@echo "  best            what sold best in each store: make best FROM=2026-12-01 TO=2026-12-20"
+	@echo "Prices"
+	@echo "  prices          what a customer pays for everything: make prices CUSTOMER=S001 DATE=2026-12-21 CARD=CLUB"
+	@echo "  tags            the price tags to change before a store opens: make tags STORE=S001 DATE=2026-12-21"
+	@echo "  price           why an item costs what it costs: make price ITEM=100001 CUSTOMER=WEB QUANTITY=3"
+	@echo "  price-problems  price lines that are wrong, never taken or below cost"
+	@echo "  off-list        sales at another price than the list says: make off-list FROM=2026-12-01 TO=2026-12-20"
 	@echo "Replenishment"
 	@echo "  proposal        what the stores need as of a day: make proposal DATE=2026-12-20"
 	@echo "  release         release the newest proposal, so that its goods count as on their way"
@@ -137,7 +152,7 @@ verify:
 	exit $$status
 
 stock:
-	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.StockOnDate @OnDate = '$(DATE)', @LocationCode = $(if $(STORE),N'$(STORE)',NULL)"
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.StockOnDate @OnDate = '$(DATE)', $(AT_STORE)"
 
 turnover:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.StockTurnover $(PERIOD)"
@@ -150,6 +165,21 @@ card:
 
 best:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.BestSellers $(PERIOD)"
+
+prices:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.PriceList @OnDate = '$(DATE)', $(BUYER)"
+
+tags:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.PriceTags @LocationCode = N'$(or $(STORE),S001)', @OnDate = '$(DATE)'"
+
+price:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.ExplainPrice @ItemNo = N'$(ITEM)', @OnDate = '$(DATE)', @Quantity = $(QUANTITY), $(BUYER)"
+
+price-problems:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.PriceProblems @OnDate = '$(DATE)'"
+
+off-list:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.SalesOffPriceList $(PERIOD)"
 
 proposal:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC repl.CreateProposal @AsOfDate = '$(DATE)'"

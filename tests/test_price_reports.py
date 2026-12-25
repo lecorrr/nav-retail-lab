@@ -6,8 +6,9 @@ import datetime as dt
 from decimal import Decimal
 from typing import Any
 
+import pymssql
 import pytest
-from conftest import Company, Database, Value
+from conftest import Company, Database, Row, Value
 
 SUNDAY = dt.date(2026, 6, 14)
 MONDAY = dt.date(2026, 6, 15)
@@ -174,7 +175,155 @@ def problems(db: Database) -> list[tuple[Any, ...]]:
     return [(row["Problem"], row["Goods"], row["ForWhom"], row["Value"]) for row in rows]
 
 
+def test_lines_in_order_have_no_problems(store: Company, db: Database) -> None:
+    store.price(90)
+    store.price(85, sales_type=GROUP, sales_code="KYIV")
+    store.price(80, sales_type=CUSTOMER, sales_code="WEB", first_day=MONDAY, last_day=MONDAY)
+    store.price(70, minimum=3, unit="PCS")
+    store.discount(10, sales_type=GROUP, sales_code="CLUB")
+    store.discount(10, item="CLUB", type=1)
+    assert problems(db) == []
+
+
+@pytest.mark.parametrize(
+    ("line", "problem"),
+    [
+        ({"item": "9999"}, ("unknown goods", "9999", "everybody", 90)),
+        ({"sales_type": GROUP, "sales_code": "LVIV"}, ("unknown customer", "1001", "group LVIV", 90)),
+        ({"sales_type": CUSTOMER, "sales_code": "S009"}, ("unknown customer", "1001", "customer S009", 90)),
+        ({"first_day": MONDAY + DAY, "last_day": MONDAY}, ("ends before it starts", "1001", "everybody", 90)),
+        ({"amount": 0}, ("no price", "1001", "everybody", 0)),
+        ({"currency": "EUR"}, ("left out", "1001", "everybody", 90)),
+        ({"with_vat": 0}, ("left out", "1001", "everybody", 90)),
+        ({"unit": "BOX"}, ("left out", "1001", "everybody", 90)),
+        ({"sales_type": CAMPAIGN, "sales_code": "XMAS"}, ("left out", "1001", "campaign XMAS", 90)),
+    ],
+)
+def test_a_price_line_that_makes_no_sense_is_listed(
+    store: Company, db: Database, line: dict[str, Any], problem: tuple[Any, ...]
+) -> None:
+    store.price(line.pop("amount", 90), **line)
+    assert problems(db) == [problem]
+
+
+@pytest.mark.parametrize(
+    ("line", "problem"),
+    [
+        ({"item": "9999"}, ("unknown goods", "9999", "everybody", 10)),
+        ({"item": "TOYS", "type": 1}, ("unknown goods", "items in TOYS", "everybody", 10)),
+        # A group for prices is none for discounts.
+        ({"sales_type": GROUP, "sales_code": "KYIV"}, ("unknown customer", "1001", "group KYIV", 10)),
+        ({"percent": 101}, ("no discount", "1001", "everybody", 101)),
+    ],
+)
+def test_a_discount_line_that_makes_no_sense_is_listed(
+    store: Company, db: Database, line: dict[str, Any], problem: tuple[Any, ...]
+) -> None:
+    store.discount(line.pop("percent", 10), **line)
+    assert problems(db) == [problem]
+
+
+def test_lines_that_are_over_are_nobodys_problem_any_more(store: Company, db: Database) -> None:
+    store.price(90, item="9999", last_day=SUNDAY)
+    store.discount(101, last_day=SUNDAY)
+    assert problems(db) == []
+
+
+def test_a_new_price_that_the_old_one_keeps_from_being_taken(store: Company, db: Database) -> None:
+    store.price(100)
+    store.price(110, first_day=MONDAY)
+    assert explain(db)[0] == ("to pay", "", 100, "the whole line")
+    [row] = db.rows("EXEC rpt.PriceProblems %s", MONDAY.isoformat())
+    assert (row["Problem"], row["Value"], row["FirstDay"]) == ("never taken", 110, MONDAY)
+    assert row["Detail"] == "100.00 for everybody is valid at the same time and has no end"
+    db.run("UPDATE nav.[Sales Price] SET [Ending Date] = %s WHERE [Unit Price] = 100", SUNDAY)
+    assert explain(db)[0] == ("to pay", "", 110, "the whole line")
+    assert problems(db) == []
+
+
+@pytest.mark.parametrize(
+    ("lower", "hides"),
+    [
+        ({}, True),
+        ({"sales_type": GROUP, "sales_code": "KYIV"}, False),  # only from the customers of that group
+        ({"first_day": MONDAY + DAY}, False),
+        ({"last_day": MONDAY + 7 * DAY}, True),
+        ({"last_day": MONDAY + 6 * DAY}, False),
+        ({"minimum": 2}, False),
+        ({"variant": "RED"}, False),
+        ({"takes_discount": 0}, False),  # with a discount the higher one can be the better one
+    ],
+)
+def test_a_price_is_hidden_only_while_another_is_always_better(
+    store: Company, db: Database, lower: dict[str, Value], hides: bool
+) -> None:
+    store.price(110, first_day=MONDAY, last_day=MONDAY + 7 * DAY)
+    store.price(90, **lower)
+    assert [problem for problem, *_ in problems(db)] == (["never taken"] if hides else [])
+
+
+def test_a_price_for_a_group_is_hidden_by_a_lower_one_for_everybody(store: Company, db: Database) -> None:
+    store.price(90)
+    store.price(95, sales_type=GROUP, sales_code="KYIV")
+    store.price(95, sales_type=CUSTOMER, sales_code="WEB")
+    assert problems(db) == [("never taken", "1001", "customer WEB", 95), ("never taken", "1001", "group KYIV", 95)]
+
+
+def test_goods_that_somebody_gets_below_their_cost(store: Company, db: Database) -> None:
+    # 40 without VAT is 48 with it. A card is needed to get below.
+    store.price(50)
+    assert problems(db) == []
+    store.discount(5, sales_type=GROUP, sales_code="CLUB")
+    [row] = db.rows("EXEC rpt.PriceProblems %s", MONDAY.isoformat())
+    assert (row["Problem"], row["Goods"], row["ForWhom"], row["Value"]) == (
+        "below cost", "1001", "group KYIV, card CLUB", Decimal("47.50"),
+    )  # fmt: skip
+    assert row["Detail"] == "39.58 without VAT, and the item costs 40.00"
+
+
 # Sales off the list
 
 
+def off_list(db: Database, **filters: Value) -> list[Row]:
+    options = "".join(f", @{name} = %s" for name in filters)
+    return db.rows(f"EXEC rpt.SalesOffPriceList '20260601', '20260630'{options}", *filters.values())
+
+
+def test_sales_at_the_price_of_their_day_are_not_listed(store: Company, db: Database) -> None:
+    store.discount(10, first_day=MONDAY, last_day=MONDAY)
+    store.post("S001", -2, SUNDAY, sales=Decimal("166.67"))
+    store.post("S001", -2, MONDAY, sales=150)
+    store.post("S001", 1, MONDAY, entry_type=1, sales=-75)  # and one comes back
+    assert off_list(db) == []
+
+
+def test_a_sale_at_another_price_is_listed_with_the_difference(store: Company, db: Database) -> None:
+    store.post("S001", -2, SUNDAY, sales=150)
+    store.post("S001", -1, SUNDAY, item="1002", sales=Decimal("41.66"))  # a kopeck is rounding
+    store.post("S001", 5, SUNDAY, cost=200)
+    [row] = off_list(db)
+    assert (row["PostingDate"], row["LocationCode"], row["ItemNo"], row["Quantity"]) == (SUNDAY, "S001", "1001", 2)
+    assert (row["Amount"], row["ListAmount"], row["Difference"]) == (150, Decimal("166.67"), Decimal("-16.67"))
+    assert off_list(db, LocationCode="S002") == []
+
+
 # Questions that make no sense
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        ("rpt.PriceList N'S009', '20260615'", "There is no such customer"),
+        ("rpt.PriceList N'S001', NULL", "Give the day"),
+        ("rpt.PriceTags N'S009', '20260615'", "There is no such customer"),
+        ("rpt.PriceTags N'S001', NULL", "Give the day"),
+        ("rpt.ExplainPrice N'9999', N'S001', '20260615'", "There is no such item"),
+        ("rpt.ExplainPrice N'1001', N'S009', '20260615'", "There is no such customer"),
+        ("rpt.ExplainPrice N'1001', N'S001', NULL", "Give the day"),
+        ("rpt.PriceProblems NULL", "Give the day"),
+        ("rpt.SalesOffPriceList '20260602', '20260601'", "whose first day is not after its last"),
+    ],
+)
+def test_a_question_that_makes_no_sense_is_refused(store: Company, db: Database, question: str, answer: str) -> None:
+    with pytest.raises(pymssql.Error, match=answer):
+        db.run(f"EXEC {question}")
