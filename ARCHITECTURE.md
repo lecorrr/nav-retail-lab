@@ -8,6 +8,8 @@ counts stores and an extension for Business Central.
 | | What prevents it |
 |---|---|
 | Something other than Navision's posting changes a ledger | No procedure outside `sim` writes to Navision's tables, and no login may |
+| The same goods are promised twice | Everything that gives goods away asks one view, `stock.Promised`, under a lock |
+| A customer pays another price than he was shown | An order carries the amount of each line, and is refused when the price is another by then |
 | A store is sent the same goods twice | A released proposal counts as on its way. Its orders are created once, in one transaction, under a lock |
 | A scan is lost, or counted twice | It is on the disk before the app shows it, and the app sends it until it gets an answer. The database keeps one scan for each id |
 | A stock count hides that goods moved in the meantime | Every scan says up to which ledger entry the app knew. A count with later entries does not close |
@@ -27,6 +29,13 @@ flowchart LR
     dbo[("dbo<br>Navision tables, keys, SIFT views")] --> nav["nav<br>company layer"]
     nav --> rpt["rpt<br>reports"]
     nav --> repl["repl<br>replenishment"]
+    nav --> price["price<br>what something costs"]
+    price --> rpt
+    price --> web["web<br>web orders and offers"]
+    nav --> stock["stock<br>what is promised"]
+    repl <--> stock
+    stock <--> web
+    web <--> shop["the web shop"]
     nav --> cnt["cnt<br>stock counts"]
     nav --> ops["ops<br>ledger checks"]
     nav --> old["old<br>the reports as they were"]
@@ -35,6 +44,7 @@ flowchart LR
     tool <--> bc["Business Central<br>with the extension"]
     agent["SQL Server Agent"] --> admin["nav_admin<br>backups, restores, maintenance"]
     agent --> ops
+    agent --> web
     admin --> files[("/backup")]
 ```
 
@@ -42,24 +52,28 @@ flowchart LR
 |---|---|---|---|
 | `dbo` | Navision's tables, in Navision's form | | |
 | `nav` | A synonym per Navision table, views over the SIFT totals | `dbo` | nothing |
-| `rpt` | Reports, one procedure each | `nav` | nothing |
-| `repl` | Replenishment proposals, from the calculation to the numbers of their orders | `nav`, `util` | `repl` |
+| `price` | The rule that says what something costs | `nav` | nothing |
+| `stock` | What is promised of the goods in stock, and to whom | `nav`, `repl`, `web`, `util` | nothing |
+| `rpt` | Reports, one procedure each | `nav`, `price`, `web`, `util` | nothing |
+| `repl` | Replenishment proposals, from the calculation to the numbers of their orders | `nav`, `stock`, `util` | `repl` |
+| `web` | Orders from the web shop, and the prices and the stock that it shows | `nav`, `price`, `stock`, `util` | `web` |
 | `cnt` | Stock counts: scans as they came in, recounts, and the result | `nav` | `cnt` |
 | `ops` | Checks on the ledgers, where the time goes, and the marks that a restore drill leaves | `nav` | nothing |
 | `old` | The reports as they used to be written, and the comparison with `rpt` | `nav`, `rpt`, `sim` | nothing |
-| `sim` | Stands in for Navision's posting code, fills the company with trade, and brings the orders back from Business Central | `nav`, `repl`, `util` | `nav`, `sim` |
-| `util` | A table of numbers | | |
+| `sim` | Stands in for Navision's posting code, fills the company with trade and prices, and brings the orders back from Business Central | `nav`, `repl`, `web`, `util` | `nav`, `sim`, and which places serve web orders |
+| `util` | A table of numbers, and the time in Kyiv | | |
 
 | Login | May | Used by |
 |---|---|---|
-| `nav_reports` | run the reports | `make stock`, `make turnover`, `make card` and so on |
+| `nav_reports` | run the reports | `make stock`, `make turnover`, `make tags` and so on |
+| `nav_webshop` | see prices and what can be ordered; quote, place, look at and cancel orders | `make rush` |
 | `nav_planner` | calculate, read, release and cancel proposals, and record their orders | `make proposal`, `make release`, `send_proposals.py` |
 | `nav_counter` | record scans, and nothing that tells what the books say | `make count` |
 | `nav_supervisor` | everything in a stock count | `make count ROLE=supervisor` |
 | `nav_operator` | check the ledgers, see what is slow, start the jobs and see how they ended, read the deadlock report | `make verify`, `make slow`, `make jobs` and so on |
 | `sa` | everything | setting up, loading, restoring, comparing, `make transfer` |
 
-None of the first five can read a table or make a backup of their own.
+None of the first six can read a table or make a backup of their own.
 
 `tests/test_conventions.py` fails when a file outside the company layer names the company, or when
 anything but `sim` writes to a Navision table.
@@ -72,6 +86,9 @@ anything but `sim` writes to a Navision table.
 | The app, or its computer | Every scan that was shown is in its file | Open the count again on that computer |
 | Business Central, or the program that takes proposals there | The proposal stays released. Whatever had been done is found again | `make transfer` again |
 | A line of a proposal: an item is blocked, a route is missing | No order is created, and the message names every such line | Correct them, then `make transfer` again |
+| The answer to a web order gets lost | It was placed or it was not | The shop sends it again. It is placed once, and the answer is the same |
+| Goods that were promised are gone: sold at the till, or never found | The order stays open | `make at-risk` names it, and whose turn it was |
+| The job that settles web orders | Goods that have gone out count as reserved as well, so less is offered than there is | `make jobs`, then [docs/administration.md](docs/administration.md) |
 | A calculation, half way | Nothing has changed | Run it again |
 | A scheduled job | `make jobs` shows why and ends with an error. Nobody is told by mail | [docs/administration.md](docs/administration.md) |
 | Somebody deletes the wrong thing, or the data is gone | At most 15 minutes are lost | [docs/administration.md](docs/administration.md) |
@@ -93,6 +110,27 @@ differences.
 **The ledger's entry numbers tell the order of things, not clocks.** The clocks of twenty computers do not agree, and a
 scan can arrive hours late. The number of the newest entry says exactly what the app could know. This relies on Navision
 numbering its entries one posting after another.
+
+**One function for prices.** The tag on the shelf, the page of the web shop and the order ask `price.BestPrice`, so they
+cannot say different things. It is an inline function, so it becomes a part of the query that asks, for one item or for
+a whole store. The rule is that of Navision's codeunit 7000, and a test asks both the same questions in a running
+Business Central. The price is that whoever changes codeunit 7000, as companies do, has to change this function too.
+
+**Reservations of our own, and not Navision's.** Navision can tie goods to a sales order, but a web order only becomes a
+document there when the goods go out. So it is kept in `web`, and everything here that gives goods away asks
+`stock.Promised`. The price is that Navision does not know: a till can sell what is reserved. Every store keeps one
+piece of everything back for that reason, and a report names the orders whose goods are gone.
+
+**Locks with a name, not on rows.** Stock is a sum over many rows, and none of them stands for "item 100001 in S001".
+`sp_getapplock` locks exactly that. Orders for other goods never wait, and those for the same goods take turns. The
+price is that everything which promises goods has to know the name of the lock.
+
+**What a customer can put right is an answer, what a program did wrong is an error.** A line that is sold out or has
+another price comes back as a row that says so. A place that does not exist or a number used twice is an error.
+
+**The web shop keeps a copy of prices and stock.** Its pages need no answer from this server, and every five minutes it
+asks for what is new. The price is that a page can be wrong for five minutes. The order is not, because it is checked
+again.
 
 **The app calls procedures and nothing else.** Rights, locks and rules are in one place, and a test of a procedure
 covers every app. The price is that app and procedures have to change together. One test calls each of them from
@@ -168,3 +206,4 @@ that can be read in a sitting are.
 | 55001 to 55099 | `nav_admin` |
 | 56001 to 56099 | `old` |
 | 57001 to 57099 | `cnt` |
+| 58001 to 58099 | `web` |

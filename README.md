@@ -1,10 +1,12 @@
 # nav-retail-lab
 
 [![CI](https://github.com/lecorrr/nav-retail-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/lecorrr/nav-retail-lab/actions/workflows/ci.yml)
+[![Business Central](https://github.com/lecorrr/nav-retail-lab/actions/workflows/business-central.yml/badge.svg)](https://github.com/lecorrr/nav-retail-lab/actions/workflows/business-central.yml)
 
 A chain of 40 children's stores on a Navision-style SQL Server database, and what a company like that needs around its
-ERP: T-SQL that says what to send to which store, how fast the stock turns and whether the ledgers are sound, an app
-for counting a store, and an extension that creates the transfer orders in Business Central.
+ERP. T-SQL says what to send to which store, what everything costs, how fast the stock turns and whether the ledgers are
+sound, and it keeps goods for web orders. People count a store with an app, and an extension creates the transfer orders
+in Business Central.
 
 [Українською](README.uk.md)
 
@@ -34,6 +36,26 @@ order for each store.
 - Released goods count as on their way, so the next proposal does not ask for them again.
 
 [docs/business-central.md](docs/business-central.md) shows it, and says what a real company would have instead.
+
+**Prices**, `price.BestPrice`. What something costs for a customer, a day and a quantity, by the rule of Navision's
+codeunit 7000: the largest discount, and the price that is lowest after it.
+
+- Price lists, the tags to change before a store opens, and web orders all ask this one function.
+- `make price` shows every line of an item and what became of it. It answers the call that the new price does not work:
+  most often the old one was never given an end.
+- A test asks a running Business Central the same 1,350 questions. Its own code gives the same answer to every one.
+
+[docs/prices.md](docs/prices.md) explains the rule, and what is left out.
+
+**Web orders**, `web.PlaceOrder`. The goods are reserved for the customer when he orders, in a store or in the
+warehouse.
+
+- Nothing is promised twice, neither to two customers who want the last piece at the same moment nor to a customer and a
+  store. `make rush` tries it with 200 customers.
+- A shop that got no answer sends the order again, and it is placed once.
+- A customer pays what he was shown, or he is asked again.
+
+[docs/web-orders.md](docs/web-orders.md) has the way of an order, and what to do when something goes wrong.
 
 **Stock counts**, `stocktaking/`. With this app, written in Object Pascal (Lazarus), several people count a store at
 once, each with a bar code scanner. Its windows are in Ukrainian.
@@ -81,7 +103,7 @@ value without stock, transfers that lose goods, and entries of items that no lon
   moment, passes `DBCC CHECKDB` and the ledger checks, and is dropped.
 - Every night statistics that are behind and indexes with half-empty pages.
 - Every deadlock is recorded, and a report names both sides and what they fought over.
-- Reports, proposals and jobs run under logins that can do that and nothing else.
+- Reports, proposals, web orders and jobs run under logins that can do that and nothing else.
 
 [docs/administration.md](docs/administration.md) says what to do when something goes wrong.
 
@@ -107,6 +129,8 @@ make up
 make load SCALE=small
 make verify
 make turnover
+make tags
+make rush
 make proposal
 make compare
 make backup
@@ -140,12 +164,13 @@ make bc-down
 
 `make check` runs sqlfluff, ruff and strict mypy, then the tests against a real SQL Server. `make app-test` tests the
 app, and `make bc-test` the extension inside Business Central. CI runs all three, the last one when something that it
-depends on has changed. It also loads the `small` company, checks its ledgers, compares the old reports with the new
-ones and runs the scheduled jobs. At the end it deletes the volume with the data and brings the company back from the
-backup files alone.
+depends on has changed. It also loads the `small` company, checks its ledgers, sends 200 customers after the last
+pieces of five items, compares the old reports with the new ones and runs the scheduled jobs. At the end it deletes the
+volume with the data and brings the company back from the backup files alone.
 
 Every rule of the replenishment has a test of its own, and a property test looks for a chain that would make
-the warehouse give away more than it has. The reports are compared with ledgers worked out by hand, and with the
+the warehouse give away more than it has. Another does the same for web orders, and many connections order the same
+goods at once. The reports are compared with ledgers worked out by hand, and with the
 old ones on random ledgers. Backups are restored to moments before and after each other, deadlocks are provoked, and
 every login tries what it must not do. The app is worked by keyboard while its connection is cut and its process
 killed, and the program that takes proposals to Business Central is stopped after each of its calls.
@@ -158,9 +183,10 @@ db/migrations/    tables, applied once and in order
 db/programmable/  procedures, functions and views, applied again when they change
 db/admin/         the same two for nav_admin: backups, restores, maintenance, jobs, deadlocks
 stocktaking/      the app for counting a store, in Object Pascal, with its unit tests
+webshop/          a web shop reduced to its orders, for make rush
 business-central/ the extension in AL, its tests, and the program that takes proposals there
 tests/            pytest, with a small Navision company to fill by hand
-docs/             guides: administration, counting, Business Central, tuning, and how Navision keeps its data
+docs/             guides: prices, web orders, counting, Business Central, administration, tuning, Navision's tables
 ```
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the schemas, who may write where, and the decisions behind them.

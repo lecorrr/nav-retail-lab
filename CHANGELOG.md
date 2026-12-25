@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0 (2026-12-25)
+
+- `price.BestPrice` says what something costs for a customer, a day and a quantity, by the rule of Navision's codeunit
+  7000. `make prices` prints a price list, `make tags` the price tags to change before a store opens, and `make price`
+  explains a price line by line. `make price-problems` finds lines that are never taken and prices below cost, and
+  `make off-list` sales at another price than the list says.
+- `web.PlaceOrder` reserves goods for a web order, in a store or in the warehouse. `make rush` sends 200 customers after
+  the last pieces of five items. `make orders` shows what the stores have to put aside, and `make at-risk` the orders
+  whose goods are gone. `docs/web-orders.md` has the rest.
+- The web shop gets prices and stock through `web.ListPrices` and `web.ListStock`, always only what has changed. A new
+  job, `nav_lab web orders`, brings them up to date every five minutes.
+- Proposals count what is promised to web orders, in the stores and in the warehouse. A proposal is no longer released
+  when web orders have taken some of its goods since it was calculated.
+- The simulated company has customers and price lists. A company that is loaded already gets them with `make up`, except
+  that its old sales still name `RETAIL` as their source and not the customer of the store.
+- `make bc-test` compares the prices with those of Business Central's own code.
+- One more login, `nav_webshop`. `make env` adds its password to an `.env` from an older version.
+- `make` lists the commands by what they are for.
+
 ## 0.4.0 (2026-12-24)
 
 - `stocktaking/`: an app in Object Pascal with which several people count a store at once. Scans wait in a file while
