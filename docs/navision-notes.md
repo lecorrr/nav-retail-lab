@@ -75,6 +75,24 @@ and nothing keeps two items from having the same one. Business Central calls the
 Codes that begin with 20 to 29 are free for use inside a company. The lab's begin with 20, so that none belongs to a
 real product.
 
+## Prices and discounts
+
+`Sales Price` and `Sales Line Discount` have a line for each price and each discount. The primary key says what makes
+two lines different: the item, for whom, the starting date, the currency, the variant, the unit and the minimum
+quantity. The ending date is not in it, and a blank one means that the line has no end.
+
+| Field | Values |
+|---|---|
+| `[Sales Type]` | 0 a customer, 1 a group of customers, 2 everybody, 3 a campaign. `[Sales Code]` says which |
+| `[Type]` of a discount | 0 an item, 1 an item discount group. `[Code]` says which |
+| `[Allow Line Disc_]` | whether a price takes a discount. The same field on the customer counts only where no price line does |
+
+A customer has two groups, one for prices and one for discounts. A company with stores has a customer for each of them,
+so that every store can have prices of its own. What the lines mean together is not in the tables but in codeunit 7000.
+
+Prices of a chain are with VAT, and the ledger has amounts without it. `VAT Posting Setup` has the rate for a pair of
+groups, one from the customer and one from the item.
+
 ## Counting stock
 
 What was counted reaches the ledger through the physical inventory journal. Its lines have the quantity by the books and

@@ -79,7 +79,7 @@ BEGIN
         [No_], [Description], [Search Description], [Base Unit of Measure], [Type], [Inventory Posting Group],
         [Unit Price], [Costing Method], [Unit Cost], [Last Direct Cost], [Vendor No_], [Vendor Item No_], [Blocked],
         [Last Date Modified], [Price Includes VAT], [Gen_ Prod_ Posting Group], [VAT Prod_ Posting Group],
-        [Order Multiple], [Item Category Code]
+        [Order Multiple], [Item Category Code], [Item Disc_ Group]
     )
     SELECT
         w.ItemNo,
@@ -100,7 +100,8 @@ BEGIN
         N'RETAIL',
         N'VAT20',
         w.PackSize,
-        w.CategoryCode
+        w.CategoryCode,
+        N''
     FROM sim.WarehouseItem AS w
     INNER JOIN sim.Category AS c ON c.Code = w.CategoryCode;
 
