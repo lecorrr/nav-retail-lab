@@ -12,6 +12,8 @@ from typing import Any
 import pymssql
 import pytest
 from conftest import AS_OF, COMPANY_DB, Company, Database, Propose, Row, Value, at_once
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 DAY = dt.timedelta(days=1)
 
@@ -45,6 +47,13 @@ class Shop:
 
     def status(self, no: str) -> str:
         return str(self.db.rows("EXEC web.GetOrder %s", no)[0]["Status"])
+
+    def settle(self) -> None:
+        self.db.run("EXEC web.SettleOrders")
+
+    def expire(self, no: str) -> None:
+        """The last day of the order was yesterday."""
+        self.db.run("UPDATE web.WebOrder SET LastDay = DATEADD(DAY, -1, %s) WHERE OrderNo = %s", today(self.db), no)
 
 
 def today(db: Database) -> dt.date:
@@ -337,6 +346,76 @@ def test_a_cancelled_order_gives_its_goods_back(shop: Shop, db: Database) -> Non
     assert shop.free() == 10
 
 
+def test_after_the_last_day_the_goods_are_free_without_anybody_doing_anything(shop: Shop, db: Database) -> None:
+    shop.place("W-1", 4)
+    db.run("UPDATE web.WebOrder SET LastDay = %s", today(db))
+    shop.settle()
+    assert (shop.status("W-1"), shop.free()) == ("Open", 6)
+    shop.expire("W-1")
+    assert shop.free() == 10
+    assert shop.status("W-1") == "Open"
+    shop.settle()
+    assert (shop.status("W-1"), shop.free()) == ("Expired", 10)
+    db.run("EXEC web.CancelOrder N'W-1'")
+    assert shop.status("W-1") == "Expired"
+
+
+def test_an_order_is_done_when_the_ledger_has_its_sale(shop: Shop, db: Database) -> None:
+    shop.place("W-1", 4)
+    shop.place("W-2", 1)
+    shop.company.post("S001", -4, AS_OF, order="W-1")
+    # Until the job has run, the goods count as sold and as reserved.
+    assert shop.free() == 1
+    shop.settle()
+    assert (shop.status("W-1"), shop.status("W-2"), shop.free()) == ("Done", "Open", 5)
+    with pytest.raises(pymssql.Error, match="has the goods already"):
+        db.run("EXEC web.CancelOrder N'W-1'")
+
+
+def test_what_was_not_collected_stays_reserved(shop: Shop, db: Database) -> None:
+    lines = [{"itemNo": "1001", "quantity": 4, "amount": 400}, {"itemNo": "1002", "quantity": 2, "amount": 100}]
+    shop.send(shop.message("W-1", lines=lines))
+    shop.company.post("S001", -4, AS_OF, order="W-1")
+    shop.company.post("S001", -1, AS_OF, item="1002", order="W-1")
+    shop.settle()
+    assert (shop.status("W-1"), shop.free(), shop.free("1002")) == ("Open", 6, 1)
+    posted = {row["ItemNo"]: row["PostedQty"] for row in db.rows("EXEC web.GetOrder N'W-1'")}
+    assert posted == {"1001": 4, "1002": 1}
+    shop.expire("W-1")
+    shop.settle()
+    assert (shop.status("W-1"), shop.free("1002")) == ("Expired", 2)
+
+
+def test_more_or_less_than_was_ordered(shop: Shop) -> None:
+    shop.place("W-1", 2)
+    shop.company.post("S001", -5, AS_OF, order="W-1")
+    shop.company.post("S001", 4, AS_OF, entry_type=1, order="W-1")  # four of them come back at once
+    shop.settle()
+    assert (shop.status("W-1"), shop.free()) == ("Open", 8)
+    shop.company.post("S001", -3, AS_OF, order="W-1")
+    shop.settle()
+    assert (shop.status("W-1"), shop.free()) == ("Done", 6)
+
+
+def test_a_return_with_the_wrong_number_does_no_harm(shop: Shop) -> None:
+    """The order is new, and more has come back for it than went out."""
+    shop.place("W-1", 2)
+    shop.company.post("S001", 1, AS_OF, entry_type=1, order="W-1")
+    shop.settle()
+    assert (shop.status("W-1"), shop.free()) == ("Open", 9)
+
+
+def test_other_entries_do_not_end_an_order(shop: Shop) -> None:
+    shop.place("W-0")
+    shop.company.post("S001", -2, AS_OF, order="W-1")  # an old one: the shop has begun its numbers anew
+    shop.place("W-1", 2)
+    shop.company.post("S001", -2, AS_OF)  # nobody told the till about the order
+    shop.company.post("S001", -2, AS_OF, order="W-11")
+    shop.company.post("S001", -2, AS_OF, entry_type=4, order="W-1")  # a transfer
+    shop.settle()
+    assert shop.status("W-1") == "Open"
+
+
 def test_an_unknown_order_is_unknown(shop: Shop, db: Database) -> None:
     for question in ("web.GetOrder N'W-9'", "web.CancelOrder N'W-9'"):
         with pytest.raises(pymssql.Error, match="no such order"):
@@ -528,6 +607,60 @@ def test_scarce_goods_go_first_to_the_store_whose_goods_are_promised(shop: Shop,
     assert {store: line["AllocatedQty"] for store, line in propose().items()} == {"S002": 0, "S003": 5}
 
 
+# Whatever happens, in whatever order
+
+
+steps = st.lists(
+    st.one_of(
+        st.tuples(st.just("order"), st.integers(1, 6)),
+        st.tuples(st.just("sell"), st.integers(1, 6)),
+        st.tuples(st.just("receive"), st.integers(1, 6)),
+        st.tuples(st.sampled_from(["cancel", "collect", "expire", "settle"]), st.integers(0, 20)),
+    ),
+    max_size=12,
+)
+
+
+@settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(steps=steps)
+def test_the_shop_never_promises_more_than_there_is(shop: Shop, db: Database, steps: list[tuple[str, int]]) -> None:
+    """The same steps are kept in two dictionaries, and after every step both have to agree."""
+    db.run("DELETE FROM web.WebOrderLine")
+    db.run("DELETE FROM web.WebOrder")
+    stock = int(db.value("SELECT [Quantity] FROM nav.[Stock] WHERE [Item No_] = N'1001' AND [Location Code] = N'S001'"))
+    reserved: dict[str, int] = {}
+    placed: list[tuple[str, int]] = []
+    for number, (step, value) in enumerate(steps):
+        free = max(0, stock - sum(reserved.values()))
+        order, quantity = placed[value % len(placed)] if placed and step in ("cancel", "collect", "expire") else ("", 0)
+        if step == "order":
+            order = f"W-{number}"
+            taken = shop.place(order, value) == "Open"
+            assert taken == (value <= free)
+            if taken:
+                placed.append((order, value))
+                reserved[order] = value
+        elif step == "sell":
+            shop.company.post("S001", -value, AS_OF)
+            stock -= value
+        elif step == "receive":
+            shop.company.post("S001", value, AS_OF)
+            stock += value
+        elif step == "settle":
+            shop.settle()
+        elif order in reserved:
+            if step == "cancel":
+                db.run("EXEC web.CancelOrder %s", order)
+            elif step == "expire":
+                shop.expire(order)
+            else:
+                shop.company.post("S001", -quantity, AS_OF, order=order)
+                shop.settle()
+                stock -= quantity
+            del reserved[order]
+        assert shop.free() == max(0, stock - sum(reserved.values()))
+
+
 # Who may do what
 
 
@@ -544,6 +677,7 @@ def test_the_shop_works_with_orders_and_sees_no_table(web_login: Shop) -> None:
     web_login.db.run("EXEC web.CancelOrder N'W-1'")
     assert web_login.status("W-1") == "Cancelled"
     forbidden: list[tuple[str, tuple[Value, ...]]] = [
+        ("EXEC web.SettleOrders", ()),
         ("SELECT * FROM web.FreeStock(N'S001', N'1001', N'')", ()),
         ("SELECT * FROM web.WebOrder", ()),
         ("SELECT * FROM stock.Promised", ()),

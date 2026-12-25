@@ -25,6 +25,7 @@ FOR_NOBODY = {
     "EXEC sim.LoadCompany @ScaleName = 'tiny'",
     "EXEC old.StockOnDate @OnDate = '20260601'",
     "EXEC old.CompareReports",
+    "EXEC web.SettleOrders",
 }
 
 type Connect = Callable[[str, str], Database]

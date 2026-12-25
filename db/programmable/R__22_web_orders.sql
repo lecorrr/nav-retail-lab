@@ -419,6 +419,84 @@ BEGIN
 END;
 GO
 
+-- Brings the orders up to date. Navision's ledger says which goods have gone out: its entries have the number of the
+-- order as External Document No. An order whose goods are all gone is done, and one that nobody came for has expired.
+--
+-- A job runs this every few minutes. Between a posting and the next run the goods count as sold and as reserved. That
+-- costs an order at worst, and never promises anything twice.
+CREATE OR ALTER PROCEDURE web.SettleOrders
+AS
+BEGIN
+    SET NOCOUNT, XACT_ABORT ON;
+
+    DECLARE @Done int, @Expired int;
+    DECLARE @FirstEntryNo int = (SELECT MIN(LedgerEntryNo) FROM web.WebOrder WHERE Status = 'Open');
+
+    CREATE TABLE #Posted
+    (
+        WebOrderId   int           NOT NULL,
+        ItemNo       nvarchar(20)  COLLATE DATABASE_DEFAULT NOT NULL,
+        VariantCode  nvarchar(10)  COLLATE DATABASE_DEFAULT NOT NULL,
+        Quantity     int           NOT NULL,
+        PRIMARY KEY (WebOrderId, ItemNo, VariantCode)
+    );
+    -- Navision has no key on the number, so this reads every entry since the oldest open order: a few days of trade.
+    INSERT INTO #Posted (WebOrderId, ItemNo, VariantCode, Quantity)
+    SELECT o.WebOrderId, e.[Item No_], e.[Variant Code], -SUM(e.[Quantity])
+    FROM nav.[Item Ledger Entry] AS e
+    INNER JOIN web.WebOrder AS o
+        ON o.OrderNo = e.[External Document No_] AND o.LedgerEntryNo < e.[Entry No_] AND o.Status = 'Open'
+    WHERE e.[Entry No_] > @FirstEntryNo AND e.[Entry Type] = 1
+    GROUP BY o.WebOrderId, e.[Item No_], e.[Variant Code];
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        -- More than was ordered can go out, and some of it can come back.
+        WITH Found AS
+        (
+            SELECT
+                l.PostedQty,
+                CASE
+                    WHEN p.Quantity < 0 THEN 0
+                    WHEN p.Quantity > l.Quantity THEN l.Quantity
+                    ELSE p.Quantity
+                END AS Quantity
+            FROM web.WebOrderLine AS l
+            INNER JOIN #Posted AS p
+                ON p.WebOrderId = l.WebOrderId AND p.ItemNo = l.ItemNo AND p.VariantCode = l.VariantCode
+        )
+        UPDATE Found SET PostedQty = Quantity WHERE PostedQty <> Quantity;
+
+        UPDATE o
+        SET o.Status = 'Done', o.EndedAt = SYSUTCDATETIME()
+        FROM web.WebOrder AS o
+        WHERE
+            o.Status = 'Open'
+            AND NOT EXISTS
+                (SELECT 1 FROM web.WebOrderLine AS l WHERE l.WebOrderId = o.WebOrderId AND l.PostedQty < l.Quantity);
+        SET @Done = @@ROWCOUNT;
+
+        UPDATE o
+        SET o.Status = 'Expired', o.EndedAt = SYSUTCDATETIME()
+        FROM web.WebOrder AS o
+        WHERE
+            o.Status = 'Open'
+            AND o.LastDay < (SELECT CAST(t.Moment AS date) FROM util.LocalTime(SYSUTCDATETIME()) AS t);
+        SET @Expired = @@ROWCOUNT;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0
+            ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+
+    RAISERROR (N'web orders: %d done, %d expired', 0, 1, @Done, @Expired);
+END;
+GO
+
 -- The places where a customer can have his order, for the shop to offer.
 CREATE OR ALTER PROCEDURE web.ListLocations
 AS

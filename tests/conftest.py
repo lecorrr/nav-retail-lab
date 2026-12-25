@@ -273,6 +273,7 @@ class Company:
         entry_type: int | None = None,
         cost: int | None = None,
         sales: int | Decimal = 0,
+        order: str = "",
     ) -> int:
         """One item ledger entry with its value entry. Goods going out are a sale unless told otherwise. Every entry
         stays open: nothing here applies sales to receipts."""
@@ -297,6 +298,7 @@ class Company:
                 "Remaining Quantity": quantity,
                 "Open": 1,
                 "Positive": int(quantity > 0),
+                "External Document No_": order,
             },
         )
         self.insert(
