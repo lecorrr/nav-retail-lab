@@ -155,6 +155,65 @@ def test_stock_on_a_date_agrees_with_the_ledgers(tiny: Database, day: dt.date) -
     assert sum(row["CostAmount"] for row in reported) == sum(cost.values())
 
 
+def ledger_report(db: Database, on: str) -> dict[str, dict[str, Decimal]]:
+    """What explains the difference between stock and general ledger, by account, without the zeros."""
+    names = ("NotPosted", "OtherDay", "OtherAccount", "PostedDirectly", "Broken")
+    rows = db.rows("EXEC rpt.StockAgainstLedger %s", on)
+    assert all(row["Difference"] == sum(row[name] for name in names) for row in rows)
+    return {row["AccountNo"]: {name: row[name] for name in names if row[name]} for row in rows}
+
+
+def cost_moved(db: Database, first: str, last: str, places: str) -> Decimal:
+    amount = db.value(
+        "SELECT SUM([Cost Amount (Actual)]) FROM nav.[Value Entry]"
+        f" WHERE [Posting Date] BETWEEN %s AND %s AND [Location Code] {places}",
+        first,
+        last,
+    )
+    assert isinstance(amount, Decimal)
+    return amount
+
+
+def test_the_general_ledger_differs_from_the_stock_where_something_went_wrong(tiny: Database) -> None:
+    on_the_wrong_account = cost_moved(tiny, "20260928", "20261025", "= 'S003'")
+    assert ledger_report(tiny, "20261129") == {
+        "281": {"OtherAccount": -on_the_wrong_account},
+        "282": {"OtherAccount": on_the_wrong_account},
+        "287": {},
+    }
+    assert ledger_report(tiny, "20261130") == {
+        "281": {"OtherAccount": -on_the_wrong_account},
+        "282": {
+            "OtherAccount": on_the_wrong_account,
+            "OtherDay": cost_moved(tiny, "20261130", "20261130", "LIKE 'S%'"),
+            "PostedDirectly": 8640,
+        },
+        "287": {"OtherDay": cost_moved(tiny, "20261130", "20261130", "= 'TRANSIT'")},
+    }
+    assert ledger_report(tiny, "20261220") == {
+        "281": {"OtherAccount": -on_the_wrong_account},
+        "282": {
+            "OtherAccount": on_the_wrong_account,
+            "PostedDirectly": 8640,
+            "NotPosted": cost_moved(tiny, "20261220", "20261220", "LIKE 'S%'"),
+        },
+        "287": {},
+    }
+
+
+def test_after_the_batch_job_nothing_waits(tiny: Database) -> None:
+    before = ledger_report(tiny, "20261220")
+    tiny.run("BEGIN TRANSACTION")
+    try:
+        tiny.run("EXEC sim.PostInventoryCost")
+        after = ledger_report(tiny, "20261220")
+        assert tiny.rows("EXEC ops.CheckLedgers") == []
+    finally:
+        tiny.run("ROLLBACK")
+    assert before["282"].pop("NotPosted")
+    assert after == before
+
+
 def test_collected_web_orders_leave_the_books_in_order(db: Database) -> None:
     """From the shop's pages to Navision's ledger: what was ordered is gone, and nothing else."""
     db.run("EXEC sim.LoadCompany @ScaleName = 'tiny'")

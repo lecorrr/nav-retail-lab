@@ -17,11 +17,12 @@ BEGIN
         (N'902', N'Собівартість реалізованих товарів', 0),
         (N'947', N'Нестачі і втрати від псування цінностей', 0);
 
+    -- The third store was set up as a copy of the warehouse. sim.PostCostOfWeek has somebody notice.
     INSERT INTO nav.[Inventory Posting Setup] ([Location Code], [Invt_ Posting Group Code], [Inventory Account])
     SELECT
         [Code],
         N'RESALE',
-        CASE WHEN [Use As In-Transit] = 1 THEN N'287' WHEN [Code] = N'CENTRAL' THEN N'281' ELSE N'282' END
+        CASE WHEN [Use As In-Transit] = 1 THEN N'287' WHEN [Code] IN (N'CENTRAL', N'S003') THEN N'281' ELSE N'282' END
     FROM nav.[Location];
 
     -- Transfers have no business posting group.
@@ -179,7 +180,14 @@ BEGIN
 END;
 GO
 
--- The job at the end of a week.
+-- The job at the end of a week, in a company where things go wrong. rpt.StockAgainstLedger has to find each of them:
+--
+--   * For its first four weeks the third store had the account of the warehouse in its setup. The setup was corrected
+--     then, and what was posted by that time stayed where it was.
+--   * The last whole month was closed before the job had run for its last day. The cost of that day went into the next
+--     month.
+--   * On the same day an accountant wrote off a shortage in the general ledger, and nobody did it in the stock.
+--   * The job has not run since the last day of trade.
 CREATE OR ALTER PROCEDURE sim.PostCostOfWeek
     @WeekNo       int,
     @FromScratch  bit = 0
@@ -187,8 +195,44 @@ AS
 BEGIN
     SET NOCOUNT, XACT_ABORT ON;
 
-    DECLARE @UpTo date = (SELECT DATEADD(DAY, 7 * @WeekNo + 6, FirstMonday) FROM sim.LoadedCompany);
+    DECLARE @Monday date, @UpTo date, @MonthEnd date, @EntryNo int, @Shortage decimal(19, 2) = 8640;
+    SELECT
+        @Monday = DATEADD(WEEK, @WeekNo, FirstMonday),
+        @UpTo = IIF(
+            DATEADD(DAY, 7 * @WeekNo + 6, FirstMonday) < LastDate, DATEADD(DAY, 7 * @WeekNo + 6, FirstMonday),
+            DATEADD(DAY, -1, LastDate)
+        ),
+        @MonthEnd = EOMONTH(LastDate, -1)
+    FROM sim.LoadedCompany;
+
+    IF @MonthEnd BETWEEN @Monday AND @UpTo
+    BEGIN
+        DECLARE @DayBefore date = DATEADD(DAY, -1, @MonthEnd), @DayAfter date = DATEADD(DAY, 1, @MonthEnd);
+        EXEC sim.PostInventoryCost @UpTo = @DayBefore, @FromScratch = @FromScratch;
+        EXEC sim.PostInventoryCost @UpTo = @MonthEnd, @PostingDate = @DayAfter, @FromScratch = @FromScratch;
+
+        SET @EntryNo = (SELECT MAX([Entry No_]) FROM nav.[G_L Entry]);
+        INSERT INTO nav.[G_L Entry]
+        (
+            [Entry No_], [G_L Account No_], [Posting Date], [Document No_], [Description], [Amount],
+            [Global Dimension 1 Code], [User ID], [Source Code], [System-Created Entry], [VAT Amount], [Debit Amount],
+            [Credit Amount], [Additional-Currency Amount], [Add_-Currency Debit Amount], [Add_-Currency Credit Amount]
+        )
+        SELECT
+            @EntryNo + side.LineNumber, side.AccountNo, @MonthEnd, N'АКТ-14', N'Нестача за актом',
+            side.Debit - side.Credit, N'S002', N'BUH02', N'GENJNL', 0, 0, side.Debit, side.Credit, 0, 0, 0
+        FROM
+            (VALUES (1, N'947', @Shortage, 0), (2, N'282', 0, @Shortage))
+            AS side (LineNumber, AccountNo, Debit, Credit);
+    END;
+
     EXEC sim.PostInventoryCost @UpTo = @UpTo, @FromScratch = @FromScratch;
+
+    IF @WeekNo = 3
+        UPDATE nav.[Inventory Posting Setup]
+        SET [Inventory Account] = N'282'
+        WHERE [Location Code] = N'S003';
+
     UPDATE sim.LoadedCompany SET WeeksInLedger = @WeekNo + 1;
 END;
 GO
