@@ -214,6 +214,18 @@ def test_after_the_batch_job_nothing_waits(tiny: Database) -> None:
     assert after == before
 
 
+def test_the_margin_report_has_all_the_sales_there_are(tiny: Database) -> None:
+    [sold] = tiny.rows(
+        "SELECT SUM([Sales Amount (Actual)]) AS sales, SUM([Sales Amount (Actual)] + [Cost Amount (Actual)]) AS margin"
+        " FROM nav.[Value Entry]"
+        " WHERE [Item Ledger Entry Type] = 1 AND [Posting Date] BETWEEN '20261026' AND '20261220'"
+    )
+    for by in ("category", "store", "item"):
+        rows = tiny.rows("EXEC rpt.MarginChange '20261026', '20261220', @By = %s", by)
+        assert sum(row["SalesNow"] for row in rows) == sold["sales"]
+        assert sum(row["MarginNow"] for row in rows) == sold["margin"]
+
+
 def test_collected_web_orders_leave_the_books_in_order(db: Database) -> None:
     """From the shop's pages to Navision's ledger: what was ordered is gone, and nothing else."""
     db.run("EXEC sim.LoadCompany @ScaleName = 'tiny'")

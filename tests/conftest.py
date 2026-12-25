@@ -339,6 +339,11 @@ class Company:
             )
         return self.entry_no
 
+    def forget_movements(self) -> None:
+        """Empties the ledgers of the goods. Items and places stay."""
+        for table in ("Value Entry", "Item Ledger Entry", "Post Value Entry to G_L"):
+            self.db.run(f"DELETE FROM nav.[{table}]")
+
     def transfer_line(
         self, to: str, *, in_transit: int = 0, outstanding: int = 0, item: str = "1001", derived_from: int = 0
     ) -> None:

@@ -2,7 +2,7 @@
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
 	jobs backup maintain drill restore deadlocks sql lint test check reset app app-test count \
 	release transfer bc-build bc-up bc-test bc-down prices tags price price-problems off-list \
-	orders at-risk rush collect reconcile causes post-cost
+	orders at-risk rush collect margin reconcile causes post-cost
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -37,12 +37,13 @@ CUSTOMER ?= S001
 QUANTITY ?= 1
 ROLE ?= counter
 COPY ?= $(LAB_DB)_copy
+comma := ,
 
 # Everyday commands use logins that can do their own work and nothing else. sa is left for setting up, restoring
 # and comparing. db/setup/logins.sql has the rights.
 LOGIN = sa
 export SQLCMDPASSWORD = $(MSSQL_SA_PASSWORD)
-REPORTS := stock turnover sheet card best reconcile causes \
+REPORTS := stock turnover sheet card best margin reconcile causes \
 	prices tags price price-problems off-list orders at-risk
 $(REPORTS): LOGIN = nav_reports
 $(REPORTS): SQLCMDPASSWORD = $(NAV_REPORTS_PASSWORD)
@@ -63,11 +64,14 @@ TABLE := -W -s "|"
 AT_STORE = @LocationCode = $(if $(STORE),N'$(STORE)',NULL)
 PERIOD = @FromDate = '$(FROM)', @ToDate = '$(TO)', $(AT_STORE)
 BUYER = @CustomerNo = N'$(CUSTOMER)', @DiscountGroupCode = $(if $(CARD),N'$(CARD)',NULL)
+GROUPED = $(if $(BY),$(comma) @By = '$(BY)')
 
 # The lab's new prices begin on the Monday after its last day of trade.
 prices tags price price-problems: DATE = 2026-12-21
 off-list: FROM = 2026-12-01
-# The last whole month.
+# The last whole month, against the one before.
+margin: FROM = 2026-11-01
+margin: TO = 2026-11-30
 reconcile causes: DATE = 2026-11-30
 
 help:
@@ -84,6 +88,7 @@ help:
 	@echo "  card            every movement of an item: make card ITEM=100001 STORE=S001"
 	@echo "  best            what sold best in each store: make best FROM=2026-12-01 TO=2026-12-20"
 	@echo "The month"
+	@echo "  margin          what changed the margin: make margin FROM=2026-11-01 TO=2026-11-30 BY=category, store or item"
 	@echo "  reconcile       the value of the stock against the general ledger: make reconcile DATE=2026-11-30"
 	@echo "  causes          why they differ, by place and days"
 	@echo "  post-cost       post the cost that waits to the general ledger"
@@ -183,6 +188,9 @@ card:
 
 best:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.BestSellers $(PERIOD)"
+
+margin:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.MarginChange $(PERIOD)$(GROUPED)"
 
 reconcile:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.StockAgainstLedger @OnDate = '$(DATE)'"
