@@ -289,6 +289,8 @@ class Company:
         cost: int | Decimal | None = None,
         sales: int | Decimal = 0,
         order: str = "",
+        document: str | None = None,
+        transfer_order: str = "",
     ) -> int:
         """One item ledger entry with its value entry. Goods going out are a sale unless told otherwise. Every entry
         stays open: nothing here applies sales to receipts. The cost waits for the general ledger."""
@@ -303,7 +305,8 @@ class Company:
             "Item No_": item,
             "Location Code": location,
             "Posting Date": moment,
-            "Document No_": f"DOC{self.entry_no}",
+            "Document No_": document or f"DOC{self.entry_no}",
+            "Order No_": transfer_order,
             "Invoiced Quantity": quantity,
         }
         self.insert(
