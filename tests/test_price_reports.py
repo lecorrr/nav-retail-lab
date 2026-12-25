@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -123,7 +124,54 @@ def explain(db: Database, **question: Value) -> list[tuple[Any, ...]]:
     return [(row["Kind"], row["ForWhom"], row["Value"], row["Verdict"]) for row in rows]
 
 
+def test_every_line_says_what_became_of_it(store: Company, db: Database) -> None:
+    db.run("UPDATE nav.[Item] SET [Item Disc_ Group] = N'CLUB'")
+    store.price(110)
+    store.price(105, sales_type=GROUP, sales_code="KYIV")
+    store.price(80, sales_type=GROUP, sales_code="WEB")
+    store.price(95, first_day=MONDAY + DAY)
+    store.price(85, minimum=3)
+    store.discount(10)
+    store.discount(20, last_day=SUNDAY, first_day=SUNDAY)
+    store.discount(5, item="CLUB", type=1, sales_type=GROUP, sales_code="CLUB")
+    assert explain(db) == [
+        ("to pay", "", Decimal("94.50"), "the whole line"),
+        ("price", "group KYIV", 105, "taken"),
+        ("price", "everybody", 95, "not yet"),
+        ("price", "everybody", 85, "too few"),
+        ("price", "everybody", 110, "not the lowest"),
+        ("price", "group WEB", 80, "other customers"),
+        ("price", "item card", 100, "there is a price line"),
+        ("discount %", "everybody", 10, "taken"),
+        ("discount %", "group CLUB, items in CLUB", 5, "other customers"),
+        ("discount %", "everybody", 20, "over"),
+    ]
+    with_card = explain(db, DiscountGroupCode="CLUB", Quantity=3)
+    assert with_card[0] == ("to pay", "", Decimal("229.50"), "the whole line")
+    assert ("discount %", "group CLUB, items in CLUB", 5, "not the largest") in with_card
+
+
+def test_it_says_when_the_price_takes_no_discount(store: Company, db: Database) -> None:
+    store.price(80, takes_discount=0)
+    store.discount(10)
+    assert explain(db) == [
+        ("to pay", "", 80, "the whole line"),
+        ("price", "everybody", 80, "taken"),
+        ("price", "item card", 100, "there is a price line"),
+        ("discount %", "everybody", 10, "the price takes none"),
+    ]
+
+
+def test_without_lines_the_card_is_the_reason(store: Company, db: Database) -> None:
+    assert explain(db) == [("to pay", "", 100, "the whole line"), ("price", "item card", 100, "taken")]
+
+
 # What is wrong with the lines
+
+
+def problems(db: Database) -> list[tuple[Any, ...]]:
+    rows = db.rows("EXEC rpt.PriceProblems %s", MONDAY.isoformat())
+    return [(row["Problem"], row["Goods"], row["ForWhom"], row["Value"]) for row in rows]
 
 
 # Sales off the list
