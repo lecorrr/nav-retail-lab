@@ -1,4 +1,5 @@
--- What the web shop calls: it asks what an order would cost and whether the goods are there.
+-- What the web shop calls: it asks what an order would cost and whether the goods are there, places it, looks at it and
+-- cancels it. The goods of an order that was placed are reserved.
 --
 -- An order is JSON:
 --
@@ -113,6 +114,32 @@ RETURN
 );
 GO
 
+-- The same lines again, from the JSON that web.PlaceOrder has kept them in.
+CREATE OR ALTER FUNCTION web.KeptLines
+(
+    @Lines  nvarchar(max)
+)
+RETURNS TABLE
+AS
+RETURN
+(
+    SELECT
+        Position, ItemNo, VariantCode, Quantity, UnitPrice, LineDiscountPercent, LineAmount, AvailableQty, Outcome
+    FROM OPENJSON(@Lines) WITH
+        (
+            Position             int,
+            ItemNo               nvarchar(100),
+            VariantCode          nvarchar(100),
+            Quantity             int,
+            UnitPrice            decimal(19, 5),
+            LineDiscountPercent  decimal(9, 5),
+            LineAmount           decimal(19, 2),
+            AvailableQty         int,
+            Outcome              varchar(20)
+        )
+);
+GO
+
 -- Reads what an order says besides its lines, and refuses one that makes no sense.
 CREATE OR ALTER PROCEDURE web.ReadOrder
     @Order              nvarchar(max),
@@ -196,6 +223,202 @@ BEGIN
 END;
 GO
 
+-- An order as it stands: one row for each line, in the form of web.QuoteOrder.
+CREATE OR ALTER PROCEDURE web.GetOrder
+    @OrderNo  nvarchar(35)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM web.WebOrder WHERE OrderNo = UPPER(TRIM(@OrderNo)))
+    BEGIN;
+        THROW 58008, 'There is no such order.', 1;
+    END;
+
+    SELECT
+        o.OrderNo, o.Status, o.LastDay, l.ItemNo, l.VariantCode, l.Quantity, l.PostedQty, l.UnitPrice,
+        l.LineDiscountPercent, l.LineAmount, CAST(NULL AS int) AS AvailableQty, 'ok' AS Outcome
+    FROM web.WebOrder AS o
+    INNER JOIN web.WebOrderLine AS l ON l.WebOrderId = o.WebOrderId
+    WHERE o.OrderNo = UPPER(TRIM(@OrderNo))
+    ORDER BY l.ItemNo, l.VariantCode;
+END;
+GO
+
+-- Reserves the goods of an order, all of them or none. An order that is refused leaves nothing behind: every line says
+-- what is wrong with it, and the shop can send the order again with the same number.
+--
+-- An order that was placed before is not placed again. Its answer is that of web.GetOrder. So a shop that got no answer
+-- sends the same order until it gets one.
+CREATE OR ALTER PROCEDURE web.PlaceOrder
+    @Order  nvarchar(max)
+AS
+BEGIN
+    SET NOCOUNT, XACT_ABORT ON;
+
+    DECLARE @OrderNo nvarchar(35), @CustomerNo nvarchar(20), @DiscountGroupCode nvarchar(20);
+    DECLARE @LocationCode nvarchar(10), @TakesOrders bit, @LastDay date, @Today date;
+    DECLARE @WebOrderId int, @ItemNo nvarchar(20), @Resource nvarchar(255), @LockResult int;
+    -- What web.CheckedLines says, as JSON. A temporary table for each order would be easier to read. But with many
+    -- orders at once, creating them in tempdb is what the orders would wait for most.
+    DECLARE @Lines nvarchar(max);
+    DECLARE Items CURSOR LOCAL FAST_FORWARD FOR
+        SELECT DISTINCT i.[No_]
+        FROM web.OrderedLines(@Order) AS l
+        INNER JOIN nav.[Item] AS i ON i.[No_] = l.ItemNo
+        ORDER BY i.[No_];
+
+    EXEC web.ReadOrder
+        @Order = @Order, @OrderNo = @OrderNo OUTPUT, @CustomerNo = @CustomerNo OUTPUT,
+        @DiscountGroupCode = @DiscountGroupCode OUTPUT, @LocationCode = @LocationCode OUTPUT,
+        @TakesOrders = @TakesOrders OUTPUT, @LastDay = @LastDay OUTPUT, @Today = @Today OUTPUT;
+    IF @OrderNo IS NULL
+    BEGIN;
+        THROW 58006, 'An order needs a number of 1 to 35 characters.', 1;
+    END;
+
+    OPEN Items;
+    FETCH NEXT FROM Items INTO @ItemNo;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        EXEC @LockResult = sys.sp_getapplock
+            @Resource = N'stock.Promised', @LockMode = 'Shared', @LockOwner = 'Transaction', @LockTimeout = 10000;
+
+        -- Whoever wants the same item from the same place waits here. The items are locked in the order of their
+        -- numbers, so no two orders can each hold what the other waits for.
+        WHILE @@FETCH_STATUS = 0 AND @LockResult >= 0
+        BEGIN
+            SET @Resource = CONCAT(N'stock.Promised ', @LocationCode, N' ', @ItemNo);
+            EXEC @LockResult = sys.sp_getapplock
+                @Resource = @Resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000;
+            FETCH NEXT FROM Items INTO @ItemNo;
+        END;
+        IF @LockResult < 0
+        BEGIN;
+            THROW 58009, 'Too many orders for the same goods at this moment. Send the order again.', 1;
+        END;
+
+        -- Only now: an order with the same goods that came a moment earlier is there to be seen.
+        SELECT @WebOrderId = WebOrderId FROM web.WebOrder WHERE OrderNo = @OrderNo;
+        -- A store that has stopped taking orders still answers for those it has.
+        IF @WebOrderId IS NULL AND @TakesOrders = 0
+        BEGIN;
+            THROW 58005, 'This place takes no web orders.', 1;
+        END;
+        IF @WebOrderId IS NULL
+        BEGIN
+            SET @Lines =
+                (
+                    SELECT
+                        Position, ItemNo, VariantCode, Quantity, UnitPrice, LineDiscountPercent, LineAmount,
+                        AvailableQty, IIF(Outcome = 'ok' AND Amount IS NULL, 'price', Outcome) AS Outcome
+                    FROM web.CheckedLines(@Order, @LocationCode, @CustomerNo, @DiscountGroupCode, @Today)
+                    FOR JSON PATH
+                );
+
+            IF NOT EXISTS (SELECT 1 FROM web.KeptLines(@Lines) WHERE Outcome <> 'ok')
+            BEGIN
+                INSERT INTO web.WebOrder
+                    (OrderNo, CustomerNo, DiscountGroupCode, LocationCode, LastDay, LedgerEntryNo)
+                SELECT
+                    @OrderNo, @CustomerNo, COALESCE(@DiscountGroupCode, N''), @LocationCode, @LastDay,
+                    COALESCE(MAX([Entry No_]), 0)
+                FROM nav.[Item Ledger Entry];
+                SET @WebOrderId = SCOPE_IDENTITY();
+
+                INSERT INTO web.WebOrderLine
+                    (WebOrderId, ItemNo, VariantCode, Quantity, UnitPrice, LineDiscountPercent, LineAmount)
+                SELECT @WebOrderId, ItemNo, VariantCode, Quantity, UnitPrice, LineDiscountPercent, LineAmount
+                FROM web.KeptLines(@Lines)
+                -- For the foreign key SQL Server looks the order up, or reads all orders when it expects many lines.
+                -- The second would wait for every order that is being placed, and they for this one.
+                OPTION (LOOP JOIN);
+            END;
+        END;
+        -- The same number has to mean the same order.
+        ELSE IF NOT EXISTS
+            (
+                SELECT 1
+                FROM web.WebOrder
+                WHERE
+                    WebOrderId = @WebOrderId
+                    AND CustomerNo = @CustomerNo
+                    AND DiscountGroupCode = COALESCE(@DiscountGroupCode, N'')
+                    AND LocationCode = @LocationCode
+            )
+            OR EXISTS
+            (
+                SELECT ItemNo, VariantCode, Quantity, Amount FROM web.OrderedLines(@Order)
+                EXCEPT
+                SELECT ItemNo, VariantCode, Quantity, LineAmount FROM web.WebOrderLine WHERE WebOrderId = @WebOrderId
+            )
+            OR EXISTS
+            (
+                SELECT ItemNo, VariantCode, Quantity, LineAmount FROM web.WebOrderLine WHERE WebOrderId = @WebOrderId
+                EXCEPT
+                SELECT ItemNo, VariantCode, Quantity, Amount FROM web.OrderedLines(@Order)
+            )
+        BEGIN;
+            THROW 58007, 'Another order has this number.', 1;
+        END;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0
+            ROLLBACK TRANSACTION;
+        -- Two orders with one number came at the same moment, and have no item in common that would have kept them
+        -- apart.
+        IF ERROR_NUMBER() = 2601
+        BEGIN;
+            THROW 58007, 'Another order has this number.', 1;
+        END;
+        IF ERROR_NUMBER() = 1205  -- a deadlock
+        BEGIN;
+            THROW 58009, 'Too many orders for the same goods at this moment. Send the order again.', 1;
+        END;
+        THROW;
+    END CATCH;
+
+    IF @WebOrderId IS NOT NULL
+        EXEC web.GetOrder @OrderNo = @OrderNo;
+    ELSE
+        SELECT
+            @OrderNo AS OrderNo, 'Refused' AS Status, CAST(NULL AS date) AS LastDay, ItemNo, VariantCode, Quantity,
+            0 AS PostedQty, UnitPrice, LineDiscountPercent, LineAmount, AvailableQty, Outcome
+        FROM web.KeptLines(@Lines)
+        ORDER BY Position;
+END;
+GO
+
+-- Gives the goods of an order back. Cancelling twice does no harm, and neither does cancelling what has expired.
+CREATE OR ALTER PROCEDURE web.CancelOrder
+    @OrderNo  nvarchar(35),
+    @Reason   nvarchar(100) = N''
+AS
+BEGIN
+    SET NOCOUNT, XACT_ABORT ON;
+
+    DECLARE @Status varchar(10);
+
+    UPDATE web.WebOrder
+    SET Status = 'Cancelled', EndedAt = SYSUTCDATETIME(), Reason = COALESCE(@Reason, N'')
+    WHERE OrderNo = UPPER(TRIM(@OrderNo)) AND Status = 'Open';
+
+    SELECT @Status = Status FROM web.WebOrder WHERE OrderNo = UPPER(TRIM(@OrderNo));
+    IF @Status IS NULL
+    BEGIN;
+        THROW 58008, 'There is no such order.', 1;
+    END;
+    IF @Status = 'Done'
+    BEGIN;
+        THROW 58010, 'The customer has the goods already.', 1;
+    END;
+END;
+GO
+
 -- The places where a customer can have his order, for the shop to offer.
 CREATE OR ALTER PROCEDURE web.ListLocations
 AS
@@ -212,4 +435,7 @@ GO
 
 GRANT EXECUTE ON web.ListLocations TO WebShop;
 GRANT EXECUTE ON web.QuoteOrder TO WebShop;
+GRANT EXECUTE ON web.PlaceOrder TO WebShop;
+GRANT EXECUTE ON web.GetOrder TO WebShop;
+GRANT EXECUTE ON web.CancelOrder TO WebShop;
 GO
