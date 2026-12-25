@@ -21,7 +21,6 @@ JOBS = [f"{COMPANY_DB} {task}" for task in ("backup", "ledger check", "maintenan
 AS_OF = dt.date(2026, 6, 30)
 BLANK_DATE = dt.datetime(1753, 1, 1)
 SALE, TRANSFER = 1, 4
-
 type Row = dict[str, Any]
 type Value = str | int | float | Decimal | dt.date | None
 type Propose = Callable[..., dict[str, Row]]
@@ -173,7 +172,8 @@ class Company:
         cost: int | None = None,
         sales: int | Decimal = 0,
     ) -> int:
-        """One item ledger entry with its value entry. Goods going out are a sale unless told otherwise."""
+        """One item ledger entry with its value entry. Goods going out are a sale unless told otherwise. Every entry
+        stays open: nothing here applies sales to receipts."""
         self.entry_no += 1
         if entry_type is None:
             entry_type = SALE if quantity < 0 else 0
@@ -188,7 +188,14 @@ class Company:
         }
         self.insert(
             "Item Ledger Entry",
-            shared | {"Entry Type": entry_type, "Quantity": quantity, "Positive": int(quantity > 0)},
+            shared
+            | {
+                "Entry Type": entry_type,
+                "Quantity": quantity,
+                "Remaining Quantity": quantity,
+                "Open": 1,
+                "Positive": int(quantity > 0),
+            },
         )
         self.insert(
             "Value Entry",

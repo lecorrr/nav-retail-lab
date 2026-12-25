@@ -281,7 +281,6 @@ def test_a_failed_restore_leaves_files_alone_that_were_there(admin: Database) ->
 
 def test_the_drill_restores_checks_and_cleans_up(admin: Database, company: Company) -> None:
     company.post("CENTRAL", 1, JUNE_1)
-    company.db.run("UPDATE nav.[Item Ledger Entry] SET [Remaining Quantity] = 1")
     admin.run(f"EXEC dbo.RunRestoreDrill '{COMPANY_DB}'")
     [drill] = admin.rows("SELECT * FROM dbo.RestoreDrill")
     assert (drill["Outcome"], drill["Problem"], drill["BackupFiles"]) == ("Passed", None, 2)
@@ -307,7 +306,6 @@ def test_a_log_backup_that_goes_on_after_the_moment_is_cut_off_there(admin: Data
 
 def test_the_drill_and_the_backup_job_may_run_at_the_same_time(admin: Database, company: Company) -> None:
     company.post("CENTRAL", 1, JUNE_1)
-    company.db.run("UPDATE nav.[Item Ledger Entry] SET [Remaining Quantity] = 1")
     second = Database(ADMIN_DB)
     with ThreadPoolExecutor() as pool:
         drill = pool.submit(admin.run, f"EXEC dbo.RunRestoreDrill '{COMPANY_DB}'")
@@ -320,6 +318,7 @@ def test_the_drill_and_the_backup_job_may_run_at_the_same_time(admin: Database, 
 
 def test_the_drill_fails_when_the_copy_is_not_sound(admin: Database, company: Company) -> None:
     company.post("CENTRAL", 1, JUNE_1)
+    company.db.run("UPDATE nav.[Item Ledger Entry] SET [Remaining Quantity] = 0")
     with pytest.raises(pymssql.Error, match="broken entries"):
         admin.run(f"EXEC dbo.RunRestoreDrill '{COMPANY_DB}'")
     [drill] = admin.rows("SELECT * FROM dbo.RestoreDrill")

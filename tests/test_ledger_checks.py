@@ -13,10 +13,9 @@ DAY = dt.timedelta(days=1)
 
 
 @pytest.fixture
-def healthy(company: Company, db: Database) -> Company:
+def healthy(company: Company) -> Company:
     company.post("CENTRAL", 10, JUNE_1)
     company.post("CENTRAL", -4, JUNE_1 + DAY)
-    db.run("UPDATE nav.[Item Ledger Entry] SET [Remaining Quantity] = 6, [Open] = 1 WHERE [Entry No_] = 1")
     return company
 
 
@@ -94,7 +93,6 @@ def test_value_left_where_there_is_no_stock(healthy: Company, db: Database) -> N
 
 def test_a_transfer_that_loses_goods(healthy: Company, db: Database) -> None:
     entry = healthy.post("CENTRAL", -1, JUNE_1 + DAY, entry_type=TRANSFER)
-    db.run("UPDATE nav.[Item Ledger Entry] SET [Remaining Quantity] = 5 WHERE [Entry No_] = 1")
     assert problems(db) == [("transfer out of balance", "", f"DOC{entry}/0")]
 
 
@@ -102,5 +100,4 @@ def test_a_transfer_that_loses_goods(healthy: Company, db: Database) -> None:
 def test_entries_of_something_that_does_not_exist(healthy: Company, db: Database, missing: str) -> None:
     location, item = ("CENTRAL", "GONE") if missing == "item" else ("GONE", "1001")
     entry = healthy.post(location, 1, JUNE_1, item=item)
-    db.run("UPDATE nav.[Item Ledger Entry] SET [Remaining Quantity] = 1 WHERE [Entry No_] = %s", entry)
     assert problems(db) == [("unknown item or location", location, str(entry))]
