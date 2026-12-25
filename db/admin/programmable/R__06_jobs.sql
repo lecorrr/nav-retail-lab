@@ -34,6 +34,10 @@ BEGIN
         (
             4, @DatabaseName + N' restore drill', DB_NAME(),
             N'EXEC dbo.RunRestoreDrill @DatabaseName = N' + @Quoted + N';', 0, 1, 40500
+        ),
+        (
+            5, @DatabaseName + N' web orders', @DatabaseName,
+            N'EXEC web.SettleOrders; EXEC web.RefreshOffers;', 5, 0, 0
         );
 
     DECLARE @JobNo int = 1, @Name sysname, @StepDatabase sysname, @Command nvarchar(1000);

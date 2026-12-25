@@ -36,6 +36,7 @@ def test_the_jobs_run_when_they_should(jobs: Database) -> None:
         f"{COMPANY_DB} maintenance": (4, 1, 1, 0, 20000),
         f"{COMPANY_DB} ledger check": (4, 1, 1, 0, 30000),
         f"{COMPANY_DB} restore drill": (8, 1, 1, 0, 40500),
+        f"{COMPANY_DB} web orders": (4, 1, 4, 5, 0),
     }
 
 

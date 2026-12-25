@@ -18,7 +18,7 @@ import pytest
 
 COMPANY_DB = "nav_lab_test"
 ADMIN_DB = "nav_admin_test"
-JOBS = [f"{COMPANY_DB} {task}" for task in ("backup", "ledger check", "maintenance", "restore drill")]
+JOBS = [f"{COMPANY_DB} {task}" for task in ("backup", "ledger check", "maintenance", "restore drill", "web orders")]
 AS_OF = dt.date(2026, 6, 30)
 BLANK_DATE = dt.datetime(1753, 1, 1)
 SALE, TRANSFER = 1, 4

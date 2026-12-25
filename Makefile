@@ -56,6 +56,7 @@ COMPOSE := docker compose
 # until a statement is done. The locale keeps Ukrainian names readable.
 IN_SQL := $(COMPOSE) exec -T -e LC_ALL=C.UTF-8 -e SQLCMDPASSWORD $(SQL_PASSWORDS:%=-e %) sql
 SQLCMD = $(IN_SQL) /opt/mssql-tools18/bin/sqlcmd -C -I -b -r1 -S localhost -U $(LOGIN)
+run_job = $(SQLCMD) -d $(ADMIN_DB) -Q "EXEC dbo.RunJob @JobName = N'$(LAB_DB) $(1)'"
 TABLE := -W -s "|"
 AT_STORE = @LocationCode = $(if $(STORE),N'$(STORE)',NULL)
 PERIOD = @FromDate = '$(FROM)', @ToDate = '$(TO)', $(AT_STORE)
@@ -141,8 +142,10 @@ up: settings
 down:
 	$(COMPOSE) down
 
+# The job for web orders fails while the ledgers have no totals. Running it afterwards gives the web shop its prices.
 load:
 	$(SQLCMD) -d $(LAB_DB) -Q "EXEC sim.LoadCompany @ScaleName = '$(SCALE)'"
+	$(call run_job,web orders)
 
 # A warning fails it too, here and in the pipeline, where nobody would read it.
 verify:
@@ -198,13 +201,13 @@ jobs:
 	$(SQLCMD) -d $(ADMIN_DB) $(TABLE) -Q "EXEC dbo.ListJobs @FailOnFailure = 1"
 
 backup:
-	$(SQLCMD) -d $(ADMIN_DB) -Q "EXEC dbo.RunJob @JobName = N'$(LAB_DB) backup'"
+	$(call run_job,backup)
 
 maintain:
-	$(SQLCMD) -d $(ADMIN_DB) -Q "EXEC dbo.RunJob @JobName = N'$(LAB_DB) maintenance'"
+	$(call run_job,maintenance)
 
 drill:
-	$(SQLCMD) -d $(ADMIN_DB) -Q "EXEC dbo.RunJob @JobName = N'$(LAB_DB) restore drill'"
+	$(call run_job,restore drill)
 
 restore:
 	$(SQLCMD) -d $(ADMIN_DB) -Q "EXEC dbo.RestoreCopy @DatabaseName = N'$(LAB_DB)', @CopyName = N'$(COPY)', @StopAt = $(if $(AT),'$(AT)',NULL)"

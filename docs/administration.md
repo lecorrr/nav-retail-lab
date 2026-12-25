@@ -8,6 +8,7 @@ What runs by itself, and what to do when something goes wrong. The procedures ar
 | Job | When | What it does |
 |---|---|---|
 | `nav_lab backup` | every 15 minutes | Takes the backup that is due: a full one when the last is a week old, a differential after a day, otherwise the log. Reads it back, then deletes what no restore to the last 14 days needs |
+| `nav_lab web orders` | every 5 minutes | Ends the web orders whose goods have gone out or whose last day is over, and brings the prices and the stock that the web shop shows up to date |
 | `nav_lab maintenance` | daily at 02:00 | Updates statistics where 1% of the rows have changed, then packs indexes whose pages are less than 75% full |
 | `nav_lab ledger check` | daily at 03:00 | `ops.CheckLedgers` |
 | `nav_lab restore drill` | Sundays at 04:05 | Restores a copy to a moment chosen on the spot, proves that it is that moment, runs `DBCC CHECKDB` and the ledger check on it, and drops it |
@@ -18,7 +19,8 @@ What runs by itself, and what to do when something goes wrong. The procedures ar
 - SQL Server Agent does not make up for what it missed while the server was off. For backups that does not
   matter, because they go by the age of the last one. Run the others by hand.
 - While `make load` runs, the backup job fails. A load keeps no log, so there is nothing to back up. The first
-  backup after it is a full one.
+  backup after it is a full one. The job for web orders fails as well, because a load switches the totals of the ledger
+  off. `make load` runs it once at the end.
 - At most 15 minutes of work can be lost.
 
 ## Something was deleted or changed by mistake
