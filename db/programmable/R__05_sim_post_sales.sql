@@ -32,12 +32,7 @@ BEGIN
             (VALUES (0, 0.80), (1, 0.80), (2, 0.90), (3, 0.90), (4, 1.10), (5, 1.35), (6, 1.15)) AS d (DayNo, Factor)
         INNER JOIN sim.Season AS s
             ON s.CategoryCode = w.CategoryCode AND s.MonthNo = MONTH(DATEADD(DAY, d.DayNo, @Monday))
-        CROSS APPLY sim.Uniform(@Seed, 'promotion', CONCAT(@WeekNo, N'|', si.ItemNo)) AS p
-        CROSS APPLY
-            (
-                -- 8% of the items are on promotion in a week, at 10% to 30% off.
-                SELECT CASE WHEN p.U < 0.08 THEN 0.10 + 0.05 * FLOOR(p.U / 0.016) ELSE 0 END AS Discount
-            ) AS promo
+        CROSS APPLY sim.Promotion(@Seed, @WeekNo, si.ItemNo) AS promo
         CROSS APPLY
             sim.Uniform(@Seed, 'sale', CONCAT(@WeekNo, N'|', d.DayNo, N'|', si.LocationCode, N'|', si.ItemNo)) AS u
         CROSS APPLY sim.Units(si.WeeklyMean / 7.0 * d.Factor * s.Factor * (1 + 3 * promo.Discount), u.U) AS asked
@@ -96,7 +91,7 @@ BEGIN
         ROW_NUMBER() OVER (PARTITION BY s.LocationCode, s.DayNo ORDER BY s.ItemNo) * 10000,
         N'',
         1,
-        N'RETAIL',
+        s.LocationCode,  -- the store's own customer
         s.LocationCode,
         s.ItemNo,
         -s.Units,

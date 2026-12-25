@@ -129,6 +129,7 @@ BEGIN
     VALUES (@ScaleName, @Seed, DATEADD(DAY, 1 - 7 * @Weeks, @LastSunday), @LastSunday);
 
     EXEC sim.CreateMasterData @ScaleName = @ScaleName, @Seed = @Seed;
+    EXEC sim.CreatePriceLists;
     EXEC sim.SetLedgerIndexes @Enabled = 0;
 
     DECLARE @WeekNo int = 0, @Posted int, @Entries int;

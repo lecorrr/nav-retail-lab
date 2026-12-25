@@ -103,6 +103,40 @@ def test_sales_are_posted_at_the_price_less_the_discount(tiny: Database) -> None
     assert rates == {Decimal(percent) / 100 for percent in (0, 10, 15, 20, 25, 30)}
 
 
+def test_every_sale_was_made_at_the_price_of_its_day(tiny: Database) -> None:
+    """The price lists know the promotions of the past, and nothing about the trade was changed for them."""
+    sales = "SELECT COUNT(*) FROM nav.[Value Entry] WHERE [Item Ledger Entry Type] = 1 AND [Discount Amount] <> 0"
+    assert tiny.value(sales) > 100
+    assert tiny.rows("EXEC rpt.SalesOffPriceList '20260928', '20261220'") == []
+
+
+def test_new_prices_begin_on_the_monday_after_the_last_day_of_trade(tiny: Database) -> None:
+    changed = {
+        day: sum(len(tiny.rows("EXEC rpt.PriceTags %s, %s", store, f"2026-12-{day}")) for store in ("S001", "S002"))
+        for day in (20, 21, 22)
+    }
+    assert changed[21] > 5
+    assert (changed[20], changed[22]) == (0, 0)
+
+
+def test_the_sale_before_new_year_takes_no_other_discount(tiny: Database) -> None:
+    without, with_card = (
+        {
+            row["ItemNo"]: row["Price"]
+            for row in tiny.rows("EXEC rpt.PriceList N'WEB', '20261221', %s", card)
+            if row["LastDay"] == dt.date(2026, 12, 31)
+        }
+        for card in (None, "CLUB")
+    )
+    assert without
+    assert with_card == without
+
+
+def test_the_price_lists_have_only_the_problems_that_they_should_have(tiny: Database) -> None:
+    found = {row["Problem"] for row in tiny.rows("EXEC rpt.PriceProblems '20261221'")}
+    assert found <= {"never taken", "below cost"}
+
+
 @pytest.mark.parametrize("day", [dt.date(2026, 10, 9), dt.date(2026, 11, 30), LAST_SUNDAY])
 def test_stock_on_a_date_agrees_with_the_ledgers(tiny: Database, day: dt.date) -> None:
     quantity: dict[tuple[str, str], Decimal] = {}

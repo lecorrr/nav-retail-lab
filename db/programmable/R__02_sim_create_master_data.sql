@@ -101,7 +101,7 @@ BEGIN
         N'VAT20',
         w.PackSize,
         w.CategoryCode,
-        N''
+        N''  -- sim.CreatePriceLists knows it
     FROM sim.WarehouseItem AS w
     INNER JOIN sim.Category AS c ON c.Code = w.CategoryCode;
 

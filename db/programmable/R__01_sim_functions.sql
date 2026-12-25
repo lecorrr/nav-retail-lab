@@ -67,6 +67,23 @@ RETURN
 );
 GO
 
+-- What an item is on promotion for in a week, or 0. In any week 8% of the items are, at 10% to 30% off. The sales are
+-- posted at this discount, and the price lists have it too.
+CREATE OR ALTER FUNCTION sim.Promotion
+(
+    @Seed    int,
+    @WeekNo  int,
+    @ItemNo  nvarchar(20)
+)
+RETURNS TABLE
+AS
+RETURN
+(
+    SELECT CASE WHEN p.U < 0.08 THEN 0.10 + 0.05 * FLOOR(p.U / 0.016) ELSE 0 END AS Discount
+    FROM sim.Uniform(@Seed, 'promotion', CONCAT(@WeekNo, N'|', @ItemNo)) AS p
+);
+GO
+
 -- What a sale brings in and what the discount cost, to the kopeck and without the VAT that the price
 -- includes. The parameters are decimals for a reason: in float, half a kopeck goes up or down by chance.
 CREATE OR ALTER FUNCTION sim.SaleAmounts
