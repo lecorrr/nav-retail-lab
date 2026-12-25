@@ -110,6 +110,8 @@ The cost of goods gets there in a second step.
 - `G_L - Item Ledger Relation` connects the two ledgers. One entry in the general ledger can stand for thousands of
   value entries, and each value entry is behind two of them, one on either side.
 
+[general-ledger.md](general-ledger.md) says what can go wrong on the way.
+
 ## Counting stock
 
 What was counted reaches the ledger through the physical inventory journal. Its lines have the quantity by the books and

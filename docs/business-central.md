@@ -83,5 +83,6 @@ it an empty start.
 
 `make bc-test` runs the tests in `business-central/test/` inside Business Central: the orders and their lines, what is
 refused, and who may do what. Then it sends proposals from outside, stops the program after every call, asks four times
-at once, and tries to change and delete what it should not. At the end it compares the prices of SQL Server with those
-of Business Central's own code, as [prices.md](prices.md) says. All of it takes about a minute and a half.
+at once, and tries to change and delete what it should not. At the end it compares two things with what Business
+Central's own code does: the prices, as [prices.md](prices.md) says, and the way of the cost into the general ledger, as
+[general-ledger.md](general-ledger.md) does. All of it takes about a minute and a half.
