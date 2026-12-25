@@ -1,7 +1,8 @@
 .DEFAULT_GOAL := help
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
 	jobs backup maintain drill restore deadlocks sql lint test check reset app app-test count \
-	release transfer bc-build bc-up bc-test bc-down prices tags price price-problems off-list
+	release transfer bc-build bc-up bc-test bc-down prices tags price price-problems off-list orders \
+	at-risk
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -41,7 +42,7 @@ COPY ?= $(LAB_DB)_copy
 # and comparing. db/setup/logins.sql has the rights.
 LOGIN = sa
 export SQLCMDPASSWORD = $(MSSQL_SA_PASSWORD)
-REPORTS := stock turnover sheet card best prices tags price price-problems off-list
+REPORTS := stock turnover sheet card best prices tags price price-problems off-list orders at-risk
 $(REPORTS): LOGIN = nav_reports
 $(REPORTS): SQLCMDPASSWORD = $(NAV_REPORTS_PASSWORD)
 proposal release: LOGIN = nav_planner
@@ -85,6 +86,9 @@ help:
 	@echo "  price           why an item costs what it costs: make price ITEM=100001 CUSTOMER=WEB QUANTITY=3"
 	@echo "  price-problems  price lines that are wrong, never taken or below cost"
 	@echo "  off-list        sales at another price than the list says: make off-list FROM=2026-12-01 TO=2026-12-20"
+	@echo "Web orders"
+	@echo "  orders          what the stores have to put aside: make orders STORE=S001"
+	@echo "  at-risk         orders whose goods are no longer there"
 	@echo "Replenishment"
 	@echo "  proposal        what the stores need as of a day: make proposal DATE=2026-12-20"
 	@echo "  release         release the newest proposal, so that its goods count as on their way"
@@ -183,6 +187,12 @@ price-problems:
 
 off-list:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.SalesOffPriceList $(PERIOD)"
+
+orders:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.OpenWebOrders $(AT_STORE)"
+
+at-risk:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.WebOrdersAtRisk"
 
 proposal:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC repl.CreateProposal @AsOfDate = '$(DATE)'"

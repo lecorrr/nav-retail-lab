@@ -12,6 +12,7 @@ ALLOWED = {
     "nav_reports": {
         "EXEC rpt.StockOnDate @OnDate = '20260601'",
         "EXEC rpt.BestSellers @FromDate = '20260601', @ToDate = '20260601'",
+        "EXEC rpt.OpenWebOrders",
     },
     "nav_planner": {"EXEC repl.CreateProposal @AsOfDate = '20260601'"},
     "nav_operator": {"EXEC ops.CheckLedgers", "EXEC ops.SlowStatements"},

@@ -661,6 +661,40 @@ def test_the_shop_never_promises_more_than_there_is(shop: Shop, db: Database, st
         assert shop.free() == max(0, stock - sum(reserved.values()))
 
 
+# The reports
+
+
+def test_a_store_sees_what_to_put_aside(shop: Shop, db: Database) -> None:
+    shop.place("W-1", 4)
+    shop.place("W-2", 2, item="1002")
+    shop.place("W-3", 5, place="CENTRAL")
+    shop.place("W-4", 1)
+    shop.company.post("S001", -1, AS_OF, order="W-1")
+    shop.expire("W-4")
+    shop.settle()
+    rows = db.rows("EXEC rpt.OpenWebOrders N'S001'")
+    assert [(row["OrderNo"], row["ItemNo"], row["ItemDescription"], row["Quantity"]) for row in rows] == [
+        ("W-1", "1001", "Item 1001", 3),
+        ("W-2", "1002", "Item 1002", 2),
+    ]
+    assert rows[0]["LastDay"] == today(db) + 3 * DAY
+    assert rows[0]["PlacedAt"].date() == today(db)
+    assert [row["OrderNo"] for row in db.rows("EXEC rpt.OpenWebOrders")] == ["W-3", "W-1", "W-2"]
+
+
+def test_when_goods_go_missing_the_first_customers_keep_theirs(shop: Shop, db: Database) -> None:
+    for order, quantity in (("W-1", 3), ("W-2", 4), ("W-3", 3)):
+        shop.place(order, quantity)
+    assert db.rows("EXEC rpt.WebOrdersAtRisk") == []
+    shop.company.post("S001", -5, AS_OF, entry_type=3)  # a stock count has found five less
+    rows = db.rows("EXEC rpt.WebOrdersAtRisk")
+    assert [(row["OrderNo"], row["OnHandQty"], row["Quantity"], row["MissingQty"]) for row in rows] == [
+        ("W-2", 5, 4, 2),
+        ("W-3", 5, 3, 3),
+    ]
+    assert shop.free() == 0
+
+
 # Who may do what
 
 
@@ -679,6 +713,7 @@ def test_the_shop_works_with_orders_and_sees_no_table(web_login: Shop) -> None:
     forbidden: list[tuple[str, tuple[Value, ...]]] = [
         ("EXEC web.SettleOrders", ()),
         ("EXEC web.RefreshOffers", ()),
+        ("EXEC rpt.OpenWebOrders", ()),
         ("SELECT * FROM web.FreeStock(N'S001', N'1001', N'')", ()),
         ("SELECT * FROM web.WebOrder", ()),
         ("SELECT * FROM stock.Promised", ()),
