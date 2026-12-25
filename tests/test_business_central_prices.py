@@ -12,7 +12,7 @@ from decimal import Decimal
 
 import pytest
 from business_central import BusinessCentral
-from conftest import Company, Database, Row, Value
+from conftest import Company, Database, Row, Value, to_json
 from lab_transfer import call_lab
 
 DAY = dt.date(2026, 12, 21)
@@ -121,10 +121,6 @@ def price_lists(db: Database) -> dict[str, list[Row]]:
         name: [{key: value for key, value in row.items() if value is not None} for row in db.rows(query)]
         for name, query in tables.items()
     }
-
-
-def to_json(document: object) -> str:
-    return json.dumps(document, default=lambda value: float(value) if isinstance(value, Decimal) else str(value))
 
 
 @pytest.mark.parametrize("seed", range(3))

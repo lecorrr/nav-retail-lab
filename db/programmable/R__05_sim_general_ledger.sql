@@ -40,6 +40,7 @@ GO
 -- Stands in for Navision's batch job "Post Inventory Cost to G/L". The waiting value entries of a day that agree in
 -- place, posting groups, kind and sign become two entries in the general ledger: one on the account of the goods, one
 -- on the other side. Goods without an account in the setup go on waiting. Navision does the same, without a word.
+-- make bc-test compares the entries with those that Microsoft's own code makes in Business Central.
 CREATE OR ALTER PROCEDURE sim.PostInventoryCost
     @UpTo         date = NULL,  -- null for everything that waits
     @PostingDate  date = NULL,  -- null for the day of the goods

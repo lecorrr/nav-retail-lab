@@ -7,6 +7,7 @@ pipeline, where skipping would hide that nothing was tested.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import threading
 from collections.abc import Callable, Iterator, Mapping
@@ -163,6 +164,11 @@ def at_once(work: list[Callable[[Database], None]]) -> list[pymssql.Error]:
     return failures
 
 
+def to_json(document: object) -> str:
+    """Rows for the lab's extension in Business Central."""
+    return json.dumps(document, default=lambda value: float(value) if isinstance(value, Decimal) else str(value))
+
+
 class Company:
     """Writes Navision records. A test gives the fields it cares about; the rest are blank, the way
     Navision stores them: empty text, zero, the first of January 1753."""
@@ -280,7 +286,7 @@ class Company:
         *,
         item: str = "1001",
         entry_type: int | None = None,
-        cost: int | None = None,
+        cost: int | Decimal | None = None,
         sales: int | Decimal = 0,
         order: str = "",
     ) -> int:
