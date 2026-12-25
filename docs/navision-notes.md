@@ -88,7 +88,8 @@ quantity. The ending date is not in it, and a blank one means that the line has 
 | `[Allow Line Disc_]` | whether a price takes a discount. The same field on the customer counts only where no price line does |
 
 A customer has two groups, one for prices and one for discounts. A company with stores has a customer for each of them,
-so that every store can have prices of its own. What the lines mean together is not in the tables but in codeunit 7000.
+so that every store can have prices of its own. What the lines mean together is not in the tables but in codeunit 7000,
+and [prices.md](prices.md) explains it.
 
 Prices of a chain are with VAT, and the ledger has amounts without it. `VAT Posting Setup` has the rate for a pair of
 groups, one from the customer and one from the item.
