@@ -86,6 +86,7 @@ BAD: dict[str, tuple[str, dict[str, Value]]] = {
     "CK_ProposalLine_NeededQty": ("repl.ProposalLine", {"NeededQty": 0, "AllocatedQty": 0}),
     "CK_ProposalLine_AllocatedQty": ("repl.ProposalLine", {"AllocatedQty": 6}),
     "CK_ProposalLine_TransferOrderNo": ("repl.ProposalLine", {"TransferOrderNo": ""}),
+    "CK_ProposalLine_PromisedQty": ("repl.ProposalLine", {"PromisedQty": -1}),
     "CK_StockCount_Status": ("cnt.StockCount", {"Status": "Lost", "EndedAt": NOW, "EndedBy": "Ірина"}),
     "CK_StockCount_StartedBy": ("cnt.StockCount", {"LocationCode": "S002", "StartedBy": ""}),
     "CK_StockCount_Ended": ("cnt.StockCount", {"Status": "Closed"}),

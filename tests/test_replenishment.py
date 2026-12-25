@@ -176,7 +176,7 @@ def test_whatever_the_stores_need_the_warehouse_gives_only_what_it_has(
         assert 0 <= line["AllocatedQty"] <= line["NeededQty"]
         assert line["AllocatedQty"] % line["PackSize"] == 0
         # Enough packs to reach the target, and not one more.
-        missing = line["TargetQty"] - line["OnHandQty"] - line["IncomingQty"]
+        missing = line["TargetQty"] - line["OnHandQty"] + line["PromisedQty"] - line["IncomingQty"]
         assert line["NeededQty"] - line["PackSize"] < missing <= line["NeededQty"]
 
 

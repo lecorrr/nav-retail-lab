@@ -9,7 +9,7 @@ AS
 BEGIN
     SET NOCOUNT, XACT_ABORT ON;
 
-    DECLARE @LockResult int;
+    DECLARE @LockResult int, @Items nvarchar(1000), @Message nvarchar(2048);
 
     BEGIN TRY
         BEGIN TRANSACTION;
@@ -39,6 +39,55 @@ BEGIN
         IF NOT EXISTS (SELECT 1 FROM repl.ProposalLine WHERE ProposalId = @ProposalId AND AllocatedQty > 0)
         BEGIN;
             THROW 51006, 'The warehouse has nothing to give for this proposal, so there is nothing to order.', 1;
+        END;
+
+        -- A draft promises nothing, so web orders may have taken some of its goods since. Those that are under way are
+        -- waited for, and later ones wait until this is through and count the released goods as promised.
+        EXEC @LockResult = sys.sp_getapplock
+            @Resource = N'stock.Promised',
+            @LockMode = 'Exclusive',
+            @LockOwner = 'Transaction',
+            @LockTimeout = 10000;
+        IF @LockResult < 0
+        BEGIN;
+            THROW 51012, 'Web orders keep the stock busy. Try again in a moment.', 1;
+        END;
+        SELECT @Items = STRING_AGG(m.ItemNo, N', ') WITHIN GROUP (ORDER BY m.ItemNo)
+        FROM
+            (
+                SELECT DISTINCT TOP (10) g.ItemNo
+                FROM
+                    (
+                        SELECT DISTINCT SourceCode, ItemNo, VariantCode
+                        FROM repl.ProposalLine
+                        WHERE ProposalId = @ProposalId AND AllocatedQty > 0
+                    ) AS g
+                INNER JOIN
+                    (
+                        SELECT LocationCode, ItemNo, VariantCode, SUM(Quantity) AS Quantity
+                        FROM stock.Promised
+                        GROUP BY LocationCode, ItemNo, VariantCode
+                    ) AS p
+                    ON p.LocationCode = g.SourceCode AND p.ItemNo = g.ItemNo AND p.VariantCode = g.VariantCode
+                OUTER APPLY
+                    (
+                        SELECT s.[Quantity]
+                        FROM nav.[Stock] AS s
+                        WHERE
+                            s.[Item No_] = g.ItemNo
+                            AND s.[Variant Code] = g.VariantCode
+                            AND s.[Location Code] = g.SourceCode
+                    ) AS s
+                WHERE p.Quantity > COALESCE(s.[Quantity], 0)
+                ORDER BY g.ItemNo
+            ) AS m;
+        IF @Items IS NOT NULL
+        BEGIN;
+            SET @Message = CONCAT(
+                N'The warehouse has less to give than when this proposal was calculated. Calculate it again. Items: ',
+                @Items
+            );
+            THROW 51013, @Message, 1;
         END;
 
         -- The other drafts were calculated as if the warehouse still had these goods to give.

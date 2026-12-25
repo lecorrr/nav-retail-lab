@@ -2,8 +2,9 @@
 --
 -- Need        Goods have to last until the delivery after this one: the days to the next proposal plus
 --             the days that delivery takes, plus a margin. That many days of the store's average sales,
---             less what it has and what is on its way, rounded up to whole packs. Days without stock are
---             left out of the average: an empty shelf says nothing about demand.
+--             less what it has and what is on its way, rounded up to whole packs. What it has promised to a
+--             web order does not count. Days without stock are left out of the average: an empty shelf says
+--             nothing about demand.
 -- Allocation  Pack by pack, each to the store that would otherwise run out first. The first pack that is
 --             more than the warehouse has left ends the queue for its item. That is exact while the
 --             stores share one pack size, and leaves a remainder behind if they do not.
@@ -59,6 +60,14 @@ BEGIN
         Quantity      decimal(19, 5)  NOT NULL,
         PRIMARY KEY (LocationCode, ItemNo, VariantCode)
     );
+    CREATE TABLE #Promised
+    (
+        LocationCode  nvarchar(10)    COLLATE DATABASE_DEFAULT NOT NULL,
+        ItemNo        nvarchar(20)    COLLATE DATABASE_DEFAULT NOT NULL,
+        VariantCode   nvarchar(10)    COLLATE DATABASE_DEFAULT NOT NULL,
+        Quantity      decimal(19, 5)  NOT NULL,
+        PRIMARY KEY (LocationCode, ItemNo, VariantCode)
+    );
     CREATE TABLE #DayMovement
     (
         LocationCode  nvarchar(10)    COLLATE DATABASE_DEFAULT NOT NULL,
@@ -79,6 +88,7 @@ BEGIN
         DaysInStock   int             NOT NULL,
         DailyDemand   decimal(19, 5)  NOT NULL,
         OnHandQty     decimal(19, 5)  NOT NULL,
+        PromisedQty   decimal(19, 5)  NOT NULL,
         IncomingQty   decimal(19, 5)  NOT NULL,
         TargetQty     decimal(19, 5)  NOT NULL,
         PackSize      decimal(19, 5)  NOT NULL,
@@ -121,6 +131,11 @@ BEGIN
         WHERE [Posting Date] < @NextDay
         GROUP BY [Location Code], [Item No_], [Variant Code]
         OPTION (MAXDOP 4);
+
+        INSERT INTO #Promised (LocationCode, ItemNo, VariantCode, Quantity)
+        SELECT LocationCode, ItemNo, VariantCode, SUM(Quantity)
+        FROM stock.Promised
+        GROUP BY LocationCode, ItemNo, VariantCode;
 
         INSERT INTO #DayMovement (LocationCode, ItemNo, VariantCode, PostingDate, NetQty, SoldQty)
         SELECT
@@ -199,8 +214,8 @@ BEGIN
         )
         INSERT INTO #Need
         (
-            LocationCode, ItemNo, VariantCode, SourceCode, SoldQty, DaysInStock, DailyDemand, OnHandQty, IncomingQty,
-            TargetQty, PackSize, NeededPacks
+            LocationCode, ItemNo, VariantCode, SourceCode, SoldQty, DaysInStock, DailyDemand, OnHandQty, PromisedQty,
+            IncomingQty, TargetQty, PackSize, NeededPacks
         )
         SELECT
             k.LocationCode,
@@ -211,6 +226,7 @@ BEGIN
             stocked.Days,
             demand.PerDay,
             onhand.Quantity,
+            promised.Quantity,
             coming.Quantity,
             target.Quantity,
             k.PackSize,
@@ -218,11 +234,14 @@ BEGIN
         FROM #Sku AS k
         LEFT JOIN #Stock AS s
             ON s.LocationCode = k.LocationCode AND s.ItemNo = k.ItemNo AND s.VariantCode = k.VariantCode
+        LEFT JOIN #Promised AS o
+            ON o.LocationCode = k.LocationCode AND o.ItemNo = k.ItemNo AND o.VariantCode = k.VariantCode
         LEFT JOIN History AS h
             ON h.LocationCode = k.LocationCode AND h.ItemNo = k.ItemNo AND h.VariantCode = k.VariantCode
         LEFT JOIN Incoming AS t
             ON t.LocationCode = k.LocationCode AND t.ItemNo = k.ItemNo AND t.VariantCode = k.VariantCode
         CROSS APPLY (SELECT COALESCE(s.Quantity, 0) AS Quantity) AS onhand
+        CROSS APPLY (SELECT COALESCE(o.Quantity, 0) AS Quantity) AS promised
         CROSS APPLY (SELECT CAST(COALESCE(t.Quantity, 0) AS decimal(19, 5)) AS Quantity) AS coming
         CROSS APPLY (SELECT CASE WHEN h.SoldQty > 0 THEN h.SoldQty ELSE 0 END AS Quantity) AS sold
         CROSS APPLY
@@ -243,7 +262,11 @@ BEGIN
         CROSS APPLY
             (
                 SELECT
-                    CAST(CEILING((target.Quantity - onhand.Quantity - coming.Quantity) / k.PackSize) AS int) AS Needed
+                    CAST(
+                        CEILING(
+                            (target.Quantity - onhand.Quantity + promised.Quantity - coming.Quantity) / k.PackSize
+                        ) AS int
+                    ) AS Needed
             ) AS packs
         WHERE packs.Needed > 0;
 
@@ -258,28 +281,9 @@ BEGIN
         VALUES (@AsOfDate, @HistoryDays, @LeadTimeDays, @ReviewDays, @SafetyDays);
         SET @ProposalId = SCOPE_IDENTITY();
 
-        -- What the warehouse can give: its stock less what is promised already, to transfer orders and to released
-        -- proposals, and less the safety stock it keeps for itself.
-        WITH Promised AS
-        (
-            SELECT SourceCode, ItemNo, VariantCode, SUM(Quantity) AS Quantity
-            FROM
-                (
-                    SELECT
-                        [Transfer-from Code] AS SourceCode,
-                        [Item No_] AS ItemNo,
-                        [Variant Code] AS VariantCode,
-                        [Outstanding Qty_ (Base)] AS Quantity
-                    FROM nav.[Transfer Line]
-                    WHERE [Derived From Line No_] = 0
-                    UNION ALL
-                    SELECT l.SourceCode, l.ItemNo, l.VariantCode, l.AllocatedQty
-                    FROM repl.ProposalLine AS l
-                    INNER JOIN repl.Proposal AS p ON p.ProposalId = l.ProposalId AND p.Status = 'Released'
-                ) AS o
-            GROUP BY SourceCode, ItemNo, VariantCode
-        ),
-        Available AS
+        -- What the warehouse can give: its stock less what it has promised already, to transfer orders, to released
+        -- proposals and to web orders, and less the safety stock it keeps for itself.
+        WITH Available AS
         (
             SELECT
                 s.LocationCode AS SourceCode,
@@ -287,8 +291,8 @@ BEGIN
                 s.VariantCode,
                 s.Quantity - COALESCE(o.Quantity, 0) - COALESCE(k.[Safety Stock Quantity], 0) AS Quantity
             FROM #Stock AS s
-            LEFT JOIN Promised AS o
-                ON o.SourceCode = s.LocationCode AND o.ItemNo = s.ItemNo AND o.VariantCode = s.VariantCode
+            LEFT JOIN #Promised AS o
+                ON o.LocationCode = s.LocationCode AND o.ItemNo = s.ItemNo AND o.VariantCode = s.VariantCode
             LEFT JOIN nav.[Stockkeeping Unit] AS k
                 ON k.[Location Code] = s.LocationCode AND k.[Item No_] = s.ItemNo AND k.[Variant Code] = s.VariantCode
         ),
@@ -303,7 +307,8 @@ BEGIN
                 n.PackSize,
                 n.DailyDemand,
                 p.N AS PackNo,
-                (n.OnHandQty + n.IncomingQty + (p.N - 1) * n.PackSize) / NULLIF(n.DailyDemand, 0) AS DaysCovered
+                (n.OnHandQty - n.PromisedQty + n.IncomingQty + (p.N - 1) * n.PackSize) / NULLIF(n.DailyDemand, 0)
+                    AS DaysCovered
             FROM #Need AS n
             INNER JOIN util.Number AS p ON p.N <= n.NeededPacks
         ),
@@ -335,7 +340,7 @@ BEGIN
         INSERT INTO repl.ProposalLine
         (
             ProposalId, LocationCode, ItemNo, VariantCode, SourceCode, SoldQty, DaysInStock, DailyDemand, OnHandQty,
-            IncomingQty, TargetQty, PackSize, NeededQty, AllocatedQty
+            PromisedQty, IncomingQty, TargetQty, PackSize, NeededQty, AllocatedQty
         )
         SELECT
             @ProposalId,
@@ -347,6 +352,7 @@ BEGIN
             n.DaysInStock,
             n.DailyDemand,
             n.OnHandQty,
+            n.PromisedQty,
             n.IncomingQty,
             n.TargetQty,
             n.PackSize,

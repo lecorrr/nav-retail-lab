@@ -454,6 +454,80 @@ def test_whoever_loses_a_deadlock_is_told_to_send_the_order_again(
     assert shop.place("W-1") == "Open"
 
 
+# Proposals and web orders want the same goods
+
+
+def test_a_release_waits_for_orders_under_way_and_then_sees_that_the_goods_are_gone(
+    shop: Shop, db: Database, second_connection: Database, propose: Propose
+) -> None:
+    shop.company.store("S002", sold=56, left=0)
+    assert propose()["S002"]["AllocatedQty"] == 13
+    customer = Shop(second_connection, shop.company)
+    second_connection.run("BEGIN TRANSACTION")
+    assert customer.place("W-1", 10, place="CENTRAL") == "Open"
+    refusals: list[str] = []
+
+    def release() -> None:
+        try:
+            db.run("EXEC repl.ReleaseProposal")
+        except pymssql.Error as refusal:
+            refusals.append(str(refusal))
+
+    thread = threading.Thread(target=release)
+    thread.start()
+    time.sleep(0.5)
+    assert thread.is_alive()
+    second_connection.run("COMMIT TRANSACTION")
+    thread.join()
+    assert "has less to give than when this proposal was calculated" in refusals[0]
+    assert "Items: 1001" in refusals[0]
+    assert db.value("SELECT Status FROM repl.Proposal") == "Draft"
+    assert propose()["S002"]["AllocatedQty"] == 10
+    db.run("EXEC repl.ReleaseProposal")
+    assert shop.free(place="CENTRAL") == 0
+
+
+def test_an_order_waits_for_a_release_and_then_sees_that_the_goods_are_gone(
+    shop: Shop, second_connection: Database, propose: Propose
+) -> None:
+    shop.company.store("S002", sold=56, left=0)
+    propose()
+    second_connection.run("BEGIN TRANSACTION")
+    second_connection.run("EXEC repl.ReleaseProposal")
+    statuses: list[str] = []
+    thread = threading.Thread(target=lambda: statuses.append(shop.place("W-1", 10, place="CENTRAL")))
+    thread.start()
+    time.sleep(0.5)
+    assert thread.is_alive()
+    second_connection.run("COMMIT TRANSACTION")
+    thread.join()
+    assert statuses == ["Refused"]
+    assert shop.free(place="CENTRAL") == 7
+
+
+def test_goods_promised_to_a_web_order_are_gone_for_the_store_and_for_the_warehouse(
+    shop: Shop, propose: Propose
+) -> None:
+    shop.company.store("S002", sold=56, left=13)
+    assert "S002" not in propose()
+    shop.db.run("INSERT INTO web.ServingLocation VALUES (N'S002', 1, 0, 3)")
+    shop.place("W-1", 4, place="S002")
+    line = propose()["S002"]
+    assert (line["OnHandQty"], line["PromisedQty"], line["NeededQty"], line["AllocatedQty"]) == (13, 4, 4, 4)
+    shop.place("W-2", 18, place="CENTRAL")
+    assert propose()["S002"]["AllocatedQty"] == 2
+
+
+def test_scarce_goods_go_first_to_the_store_whose_goods_are_promised(shop: Shop, propose: Propose) -> None:
+    # Both sell one a day and have eight left, but seven of the second store's are for a web order.
+    shop.company.store("S002", sold=56, left=8, pack=5)
+    shop.company.store("S003", sold=56, left=8, pack=5)
+    shop.db.run("INSERT INTO web.ServingLocation VALUES (N'S003', 1, 0, 3)")
+    shop.place("W-1", 7, place="S003")
+    shop.place("W-2", 15, place="CENTRAL")
+    assert {store: line["AllocatedQty"] for store, line in propose().items()} == {"S002": 0, "S003": 5}
+
+
 # Who may do what
 
 
