@@ -8,7 +8,7 @@ import operator
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import words
 import xlsxwriter
@@ -21,7 +21,8 @@ type Value = Any  # a number, a text, a day or nothing
 TITLE, NOTE, TOTALS, HEADER, FIRST = 0, 1, 3, 4, 5
 A4 = 9
 
-BLUE, PALE_BLUE, GRAY = "#1b64be", "#e8f0fa", "#666666"
+BLUE, PALE_BLUE, RED, GRAY = "#1b64be", "#e8f0fa", "#dc3c3d", "#666666"
+AGE_BLUES = ("#84b9f3", "#519ced", "#257de0", "#1b64be", "#0e3d7e")
 KINDS: dict[str, Row] = {
     "text": {"num_format": "@", "indent": 1},
     "plain": {},
@@ -39,6 +40,9 @@ LOOKS: dict[str, Row] = {
     "header": {"bold": True, "font_color": "white", "bg_color": BLUE, "text_wrap": True, "valign": "vcenter"},
     "title": {"bold": True, "font_size": 14},
     "note": {"font_color": GRAY},
+    "sentence": {"text_wrap": True, "valign": "top", "font_size": 11},
+    "bold": {"bold": True},
+    "link": {"font_color": BLUE, "underline": 1},
 }
 OPERATORS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv}
 
@@ -52,6 +56,32 @@ class Column:
     adds_up: bool = False
     # Fields and numbers with an operator between each two, worked out from left to right.
     formula: tuple[str | int, ...] = ()
+
+
+class Cell(NamedTuple):
+    """A cell that other sheets refer to, and what it shows."""
+
+    reference: str
+    value: Value
+
+
+@dataclass(frozen=True)
+class Table:
+    sheet: str
+    columns: Sequence[Column]
+    rows: int
+    totals: Row
+
+    def column(self, field: str) -> int:
+        return [column.field for column in self.columns].index(field)
+
+    def total(self, field: str) -> Cell:
+        cell = xl_rowcol_to_cell(TOTALS, self.column(field), row_abs=True, col_abs=True)
+        return Cell(f"'{self.sheet}'!{cell}", self.totals[field])
+
+    def range(self, field: str) -> str:
+        letter = xl_col_to_name(self.column(field), col_abs=True)
+        return f"'{self.sheet}'!{letter}${FIRST + 1}:{letter}${FIRST + max(self.rows, 1)}"
 
 
 class Workbook:
@@ -88,7 +118,7 @@ class Workbook:
         sheet.write_string(NOTE, 0, note, self.style("plain", "note"))
         return sheet
 
-    def table(self, name: str, title: str, note: str, columns: Sequence[Column], rows: Sequence[Row]) -> None:
+    def table(self, name: str, title: str, note: str, columns: Sequence[Column], rows: Sequence[Row]) -> Table:
         """A sheet with one table."""
         sheet = self.sheet(name, title, note)
         fields = [column.field for column in columns]
@@ -128,8 +158,9 @@ class Workbook:
         sheet.freeze_panes(FIRST, 2)
         sheet.repeat_rows(TOTALS, HEADER)
         sheet.autofilter(HEADER, 0, last, len(columns) - 1)
+        return Table(name, columns, len(rows), totals)
 
-    def margin(self, by: str, name: str, title: str) -> None:
+    def margin(self, by: str, name: str, title: str) -> Table:
         note = f"{self.now} {self.against}, гривні без ПДВ. Впливи разом дають зміну маржі."
         columns = [
             Column("Код", "text", "Code", 12),
@@ -145,9 +176,9 @@ class Workbook:
             Column("Зміна маржі", "money", "Change", formula=("MarginNow", "-", "MarginBefore")),
             *(Column(title, "money", field, adds_up=True) for field, title in words.EFFECTS.items()),
         ]
-        self.table(name, title, note, columns, self.figures.margin[by])
+        return self.table(name, title, note, columns, self.figures.margin[by])
 
-    def turnover(self) -> None:
+    def turnover(self) -> Table:
         note = f"{self.now}, гривні за собівартістю. Середній запас рахується за залишками кожного дня."
         columns = [
             Column("Категорія", "text", "ItemCategoryCode", 14),
@@ -161,9 +192,9 @@ class Workbook:
                 formula=("AverageValue", "/", "CostOfGoodsSold", "*", self.figures.now.days),
             ),
         ]  # fmt: skip
-        self.table("Обертання", "Обертання запасів", note, columns, self.figures.turnover)
+        return self.table("Обертання", "Обертання запасів", note, columns, self.figures.turnover)
 
-    def aged(self, by: str, name: str, title: str) -> None:
+    def aged(self, by: str, name: str, title: str) -> Table:
         note = (
             f"Запас на {self.last_day} за часом від приходу на компанію, гривні за собівартістю."
             " Переміщення між складом і магазинами віку не змінює."
@@ -178,9 +209,26 @@ class Workbook:
             Column("Частка старшого", "share", "OldShare", 11, formula=("Old", "/", "CostAmount")),
             Column("Середній вік, днів", "decimal", "AverageDays", 11),
         ]
-        self.table(name, title, note, columns, self.figures.aged[by])
+        table = self.table(name, title, note, columns, self.figures.aged[by])
+        chart = self.book.add_chart({"type": "bar", "subtype": "percent_stacked"})
+        for (field, label), color in zip(words.AGES.items(), AGE_BLUES, strict=True):
+            chart.add_series(
+                {
+                    "name": label,
+                    "categories": f"={table.range('Name')}",
+                    "values": f"={table.range(field)}",
+                    "fill": {"color": color},
+                    "border": {"color": "white"},
+                    "gap": 60,
+                }
+            )
+        self.finish(chart, "Склад запасу за віком", height=90 + 28 * table.rows)
+        chart.set_y_axis({"reverse": True, "num_font": {"name": "Arial"}})
+        chart.set_x_axis({"num_format": "0%", "major_gridlines": {"visible": True, "line": {"color": "#e7e7e7"}}})
+        self.book.get_worksheet_by_name(name).insert_chart(FIRST + table.rows + 2, 1, chart)
+        return table
 
-    def oldest(self) -> None:
+    def oldest(self) -> Table:
         note = (
             f"Товар, який на {self.last_day} є в компанії понад {OLD_DAYS} днів."
             " Останні дві колонки: де його продають найкраще і скільки там продали за 90 днів."
@@ -199,9 +247,9 @@ class Workbook:
             Column("Найкраще продає", "text", "BestStore", 11),
             Column("Продано там за 90 днів", "pieces", "SoldThere", 11),
         ]
-        self.table("Давні запаси", "Товар, який залежався", note, columns, self.figures.oldest)
+        return self.table("Давні запаси", "Товар, який залежався", note, columns, self.figures.oldest)
 
-    def classes(self) -> None:
+    def classes(self) -> Table:
         note = (
             f"{WEEKS} тижнів до {self.last_day}. A дають перші 80 % продажів, B наступні 15 %,"
             " C решту, N не продавались. X продаються рівно, Y з коливаннями, Z непередбачувано; сезон категорії"
@@ -233,9 +281,48 @@ class Workbook:
             }
             for row in self.figures.classes
         ]
-        self.table("Товари", "Товари за класами ABC і XYZ", note, columns, rows)
+        return self.table("Товари", "Товари за класами ABC і XYZ", note, columns, rows)
 
-    def ledger(self) -> None:
+    def matrix(self, classes: Table) -> None:
+        """The nine classes as four small tables that count on the sheet with the items."""
+        note = "Рахується з аркуша «Товари». Частка запасів, більша за частку продажів, означає гроші, що лежать."
+        sheet = self.sheet("ABC-XYZ", "Класи товарів", note)
+        sheet.set_column(0, 0, 30)
+        sheet.set_column(1, 5, 12)
+        line = HEADER
+        for title, field in (
+            ("Кількість товарів", ""),
+            ("Частка продажів", "SalesAmount"),
+            ("Частка маржі", "MarginAmount"),
+            ("Частка запасів", "StockValue"),
+        ):
+            for index, text in enumerate((title, "X", "Y", "Z", "без класу", "Разом")):
+                sheet.write_string(line, index, text, self.style("number" if index else "text", "header"))
+            whole = f"SUM({classes.range(field)})" if field else ""
+            total = sum(row[field] for row in self.figures.classes) if field else 1
+            kind = "share" if field else "pieces"
+            for down, letter in enumerate("ABCN", line + 1):
+                sheet.write_string(down, 0, letter, self.style("text", "bold"))
+                criteria = f"{classes.range('Abc')},$A{down + 1}"
+                for across, steadiness in enumerate(("X", "Y", "Z", "", None), 1):
+                    chosen = [
+                        row
+                        for row in self.figures.classes
+                        if row["Abc"] == letter and (steadiness is None or row["Xyz"] == steadiness)
+                    ]
+                    where = "" if steadiness is None else f',{classes.range("Xyz")},"{steadiness}"'
+                    if field:
+                        text = f'=IF({whole}=0,"",SUMIFS({classes.range(field)},{criteria}{where})/{whole})'
+                        value = sum(row[field] for row in chosen) / total if total else ""
+                    else:
+                        text, value = f"=COUNTIFS({criteria}{where})", len(chosen)
+                    sheet.write_formula(down, across, text, self.style(kind), value)
+            if field:
+                shades = {"type": "2_color_scale", "min_color": "#ffffff", "max_color": "#84b9f3"}
+                sheet.conditional_format(line + 1, 1, line + 4, 4, shades)
+            line += 7
+
+    def ledger(self) -> Table:
         note = (
             f"Вартість запасу на {self.last_day} проти залишків рахунків у головній книзі."
             " Причини разом пояснюють усю різницю, тож в останній колонці має бути нуль."
@@ -252,9 +339,9 @@ class Workbook:
                 formula=("Difference", *(term for field in words.CAUSES for term in ("-", field))),
             ),
         ]  # fmt: skip
-        self.table("Головна книга", "Склад і головна книга", note, columns, self.figures.accounts)
+        return self.table("Головна книга", "Склад і головна книга", note, columns, self.figures.accounts)
 
-    def differences(self) -> None:
+    def differences(self) -> Table:
         note = "Звідки береться різниця. Сума більша за нуль означає, що її бракує в головній книзі."
         columns = [
             Column("Причина", "text", "Why", 26),
@@ -268,20 +355,108 @@ class Workbook:
             Column("Документ", "text", "Reference", 50),
         ]
         rows = [row | {"Why": words.cause(row["Cause"])} for row in self.figures.differences]
-        self.table("Розбіжності", "Причини розбіжностей", note, columns, rows)
+        return self.table("Розбіжності", "Причини розбіжностей", note, columns, rows)
+
+    def finish(self, chart: Any, title: str, *, height: float) -> None:
+        font = {"name": "Arial", "size": 9}
+        chart.set_title({"name": title, "name_font": font | {"size": 12}, "overlay": False})
+        chart.set_legend({"position": "bottom", "font": font})
+        chart.set_chartarea({"border": {"none": True}})
+        chart.set_size({"width": 860, "height": height})
 
     def write(self) -> None:
-        self.margin("category", "Маржа, категорії", "Що змінило маржу, за категоріями")
+        summary = self.sheet(
+            "Зведення",
+            f"Lab Retail: {self.now}",
+            f"{self.against.capitalize()}. Дані на {self.figures.read_at:%d.%m.%Y %H:%M}.",
+        )
+        margin = self.margin("category", "Маржа, категорії", "Що змінило маржу, за категоріями")
         self.margin("store", "Маржа, магазини", "Що змінило маржу, за магазинами")
         self.margin("item", "Маржа, товари", "Що змінило маржу, за товарами")
-        self.classes()
-        self.turnover()
-        self.aged("category", "Вік, категорії", "Вік запасів за категоріями")
+        classes = self.classes()
+        self.matrix(classes)
+        turnover = self.turnover()
+        aged = self.aged("category", "Вік, категорії", "Вік запасів за категоріями")
         self.aged("store", "Вік, магазини", "Вік запасів за місцями")
         self.oldest()
-        self.ledger()
+        ledger = self.ledger()
         self.differences()
+        self.summary(summary, margin, turnover, aged, ledger)
         self.book.close()
+
+    def summary(self, sheet: Any, margin: Table, turnover: Table, aged: Table, ledger: Table) -> None:
+        sheet.set_portrait()
+        sheet.fit_to_pages(1, 1)
+        sheet.set_column(0, 0, 40)
+        sheet.set_column(1, 4, 20)
+        line = 3
+        for sentence in words.headlines(self.figures):
+            sheet.merge_range(line, 0, line, 4, sentence, self.style("plain", "sentence"))
+            sheet.set_row(line, 18 if len(sentence) < 105 else 32)
+            line += 1
+        line += 1
+        for index, text in enumerate(("Показник", self.now, self.before, "Зміна", "Зміна, %")):
+            sheet.write_string(line, index, text, self.style("number" if index else "text", "header"))
+        nothing = Cell("", None)
+        for label, kind, now, before in (
+            ("Продажі без ПДВ", "money", margin.total("SalesNow"), margin.total("SalesBefore")),
+            ("Маржа", "money", margin.total("MarginNow"), margin.total("MarginBefore")),
+            ("Маржа, % продажів", "share", margin.total("ShareNow"), margin.total("ShareBefore")),
+            (f"Запас на {self.last_day}", "money", aged.total("CostAmount"), nothing),
+            ("Запасу вистачить на, днів", "decimal", turnover.total("Days"), nothing),
+            (f"Товар, старший за {OLD_DAYS} днів", "money", aged.total("Old"), nothing),
+            ("Частка старшого товару", "share", aged.total("OldShare"), nothing),
+            ("Різниця складу з головною книгою", "money", ledger.total("Difference"), nothing),
+        ):
+            line += 1
+            sheet.write_string(line, 0, label, self.style("text"))
+            sheet.write_formula(line, 1, f"={now.reference}", self.style(kind, "bold"), now.value)
+            if before is nothing:
+                continue
+            here, there = (xl_rowcol_to_cell(line, column) for column in (1, 2))
+            sheet.write_formula(line, 2, f"={before.reference}", self.style(kind), before.value)
+            # A month without sales has no margin in percent.
+            change = now.value - before.value if before.value != "" else ""
+            sheet.write_formula(line, 3, f'=IF({there}="","",{here}-{there})', self.style(kind), change)
+            if kind == "money":
+                growth = now.value / before.value - 1 if before.value else ""
+                sheet.write_formula(line, 4, f'=IF({there}=0,"",{here}/{there}-1)', self.style("share"), growth)
+        chart = self.book.add_chart({"type": "column"})
+        first, last = (margin.column(field) for field in (next(iter(words.EFFECTS)), next(reversed(words.EFFECTS))))
+        chart.add_series(
+            {
+                "name": "Вплив на маржу, грн",
+                "categories": [margin.sheet, HEADER, first, HEADER, last],
+                "values": [margin.sheet, TOTALS, first, TOTALS, last],
+                "points": [{"fill": {"color": RED if margin.totals[field] < 0 else BLUE}} for field in words.EFFECTS],
+                "data_labels": {"value": True, "num_format": "#,##0", "font": {"name": "Arial", "size": 9}},
+                "gap": 80,
+            }
+        )
+        self.finish(chart, f"Що змінило маржу: {self.now} {self.against}", height=320)
+        chart.set_legend({"none": True})
+        chart.set_x_axis({"label_position": "low", "num_font": {"name": "Arial", "size": 9}})
+        chart.set_y_axis({"num_format": "#,##0", "major_gridlines": {"visible": True, "line": {"color": "#e7e7e7"}}})
+        sheet.insert_chart(line + 2, 0, chart)
+        self.contents(sheet, line + 20)
+
+    def contents(self, sheet: Any, line: int) -> None:
+        sheet.write_string(line, 0, "Аркуші", self.style("text", "bold"))
+        for down, (name, what) in enumerate(
+            {
+                "Маржа, категорії": "що змінило маржу; так само за магазинами і товарами",
+                "Товари": "класи ABC і XYZ кожного товару",
+                "ABC-XYZ": "скільки продажів і запасів у кожному класі",
+                "Обертання": "на скільки днів вистачить запасу",
+                "Вік, категорії": "скільки часу товар у компанії; так само за місцями",
+                "Давні запаси": "що лежить найдовше і хто продав би це краще",
+                "Головна книга": "вартість складу проти залишків рахунків",
+                "Розбіжності": "з чого складається різниця",
+            }.items(),
+            line + 1,
+        ):
+            sheet.write_url(down, 0, f"internal:'{name}'!A1", self.style("text", "link"), name)
+            sheet.write_string(down, 1, what, self.style("text"))
 
 
 def heading(kind: str) -> str:

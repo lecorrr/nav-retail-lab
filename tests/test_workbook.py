@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import zipfile
 from pathlib import Path
 from typing import Any
 
 import openpyxl
 import pytest
+import words
 from figures import Figures, Month
 from made_up_month import item, made_up_month, margin, whole
 from openpyxl.utils import get_column_letter
@@ -60,7 +62,17 @@ def subtotal(kind: int, cells: list[Any]) -> float:
     return total(cells)
 
 
-FUNCTIONS = {"SUBTOTAL": subtotal}
+def sum_ifs(cells: list[Any], *conditions: Any) -> float:
+    ranges, wanted = conditions[::2], conditions[1::2]
+    rows = zip(cells, *ranges, strict=True)
+    return total([cell for cell, *row in rows if all((a or "") == b for a, b in zip(row, wanted, strict=True))])
+
+
+def count_ifs(*conditions: Any) -> float:
+    return sum_ifs([1] * len(conditions[0]), *conditions)
+
+
+FUNCTIONS = {"SUM": total, "SUBTOTAL": subtotal, "SUMIFS": sum_ifs, "COUNTIFS": count_ifs}
 
 
 @pytest.fixture
@@ -88,7 +100,7 @@ def test_every_formula_gives_what_the_program_has_written(figures: Figures, path
             found = excel.cell(sheet.title, cell.coordinate)
             assert found == (pytest.approx(expected) if expected is not None else ""), (sheet.title, cell.coordinate)
             checked += 1
-    assert checked > 90
+    assert checked > 150
 
 
 def test_totals_and_filters_have_every_row(path: Path) -> None:
@@ -104,6 +116,33 @@ def test_totals_and_filters_have_every_row(path: Path) -> None:
         for total_cell in (cell for cell in sheet[4] if str(cell.value).startswith("=SUBTOTAL")):
             letter = get_column_letter(total_cell.column or 0)
             assert total_cell.value == f"=SUBTOTAL(109,{letter}6:{letter}{last_row})"
+
+
+def test_the_summary(path: Path) -> None:
+    Workbook(path, made_up_month()).write()
+    sheet = openpyxl.load_workbook(path, data_only=True)["Зведення"]
+    lines: dict[Any, Any] = {row[0]: row[1:] for row in sheet.iter_rows(max_col=5, values_only=True)}
+    assert lines["Показник"] == ("листопад 2026", "жовтень 2026", "Зміна", "Зміна, %")
+    assert lines["Маржа"] == (3220, 3200, 20, pytest.approx(20 / 3200))
+    assert lines["Маржа, % продажів"] == (0.25, 0.25, 0, None)
+    assert lines["Запасу вистачить на, днів"] == (15, None, None, None)
+    assert lines["Товар, старший за 180 днів"] == (100, None, None, None)
+    assert lines["Різниця складу з головною книгою"] == (102, None, None, None)
+
+
+def test_the_classes(path: Path) -> None:
+    Workbook(path, made_up_month()).write()
+    sheet = openpyxl.load_workbook(path, data_only=True)["ABC-XYZ"]
+    lines: dict[tuple[str, str], tuple[Any, ...]] = {}
+    for name, *cells in sheet.iter_rows(min_row=5, max_col=6, values_only=True):
+        if cells[0] == "X":
+            title = name
+        elif name:
+            lines[str(title), str(name)] = tuple(cells)
+    assert lines["Кількість товарів", "A"] == (1, 0, 0, 0, 1)
+    assert lines["Частка продажів", "B"] == (0, 0, 0.2, 0, 0.2)
+    assert lines["Частка запасів", "B"] == (0, 0, 0.8, 0, 0.8)
+    assert lines["Частка запасів", "N"] == (0, 0, 0, 0.1, 0.1)
 
 
 def test_the_list_of_items(path: Path) -> None:
@@ -127,6 +166,24 @@ def test_the_list_of_items(path: Path) -> None:
         "Штук за тиждень": 1,
         "Запас": 100,
     }
+
+
+def test_the_charts_show_their_tables(path: Path) -> None:
+    figures = made_up_month()
+    Workbook(path, figures).write()
+    excel = Excel(path)
+    with zipfile.ZipFile(path) as archive:
+        charts = [
+            re.findall(r"<c:f>([^<]+)</c:f>", archive.read(name).decode())
+            for name in sorted(archive.namelist())
+            if name.startswith("xl/charts/chart")
+        ]
+    shown = [[excel.work_out("", reference) for reference in chart] for chart in charts]
+    assert shown[0] == [list(words.EFFECTS.values()), [figures.total(field) for field in words.EFFECTS]]
+    for chart, by in zip(shown[1:], ("category", "store"), strict=True):
+        rows = figures.aged[by]
+        assert chart[::2] == [[row["Name"] for row in rows]] * len(words.AGES)
+        assert chart[1::2] == [[row[field] for row in rows] for field in words.AGES]
 
 
 @pytest.mark.parametrize("name", ["=HYPERLINK(1)", "+1+1", "@SUM(1)", "-1"])
