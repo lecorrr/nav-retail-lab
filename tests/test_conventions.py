@@ -36,6 +36,7 @@ def test_only_the_company_layer_names_the_company() -> None:
         "V009__bar_codes.sql",
         "V012__prices.sql",
         "V013__stock_now.sql",
+        "V018__general_ledger.sql",
     }
 
 

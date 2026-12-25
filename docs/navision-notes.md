@@ -94,6 +94,22 @@ and [prices.md](prices.md) explains it.
 Prices of a chain are with VAT, and the ledger has amounts without it. `VAT Posting Setup` has the rate for a pair of
 groups, one from the customer and one from the item.
 
+## The general ledger
+
+`G_L Entry` has an amount for an account and a day, above zero in debit and below in credit. The entries of a document
+add up to zero on every day. `G_L Account` has the accounts. Their balances are not stored: Navision takes them from the
+SIFT totals of the entries.
+
+The cost of goods gets there in a second step.
+
+- `[Cost Posted to G_L]` of a value entry says how much of its cost has been taken over. As long as it is not the whole
+  cost, `Post Value Entry to G_L` has a row for the entry.
+- The posting groups say on which accounts. `Inventory Posting Setup` has the account of the goods for a location and
+  the inventory posting group of the item. `General Posting Setup` has the other side for a pair of groups: whom the
+  goods came from or went to, and what kind of goods they are.
+- `G_L - Item Ledger Relation` connects the two ledgers. One entry in the general ledger can stand for thousands of
+  value entries, and each value entry is behind two of them, one on either side.
+
 ## Counting stock
 
 What was counted reaches the ledger through the physical inventory journal. Its lines have the quantity by the books and
