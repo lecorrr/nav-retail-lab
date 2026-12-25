@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from decimal import Decimal
 
 import pymssql
 import pytest
@@ -101,3 +102,43 @@ def test_entries_of_something_that_does_not_exist(healthy: Company, db: Database
     location, item = ("CENTRAL", "GONE") if missing == "item" else ("GONE", "1001")
     entry = healthy.post(location, 1, JUNE_1, item=item)
     assert problems(db) == [("unknown item or location", location, str(entry))]
+
+
+@pytest.fixture
+def posted(healthy: Company, db: Database) -> Company:
+    """The same two entries, with their cost in the general ledger: entries 1 and 2 for the first, 3 and 4 for the
+    second."""
+    db.run("EXEC sim.CreateAccounts")
+    db.run("EXEC sim.PostInventoryCost")
+    return healthy
+
+
+def test_books_with_a_general_ledger_have_no_findings(posted: Company, db: Database) -> None:
+    assert db.value("SELECT COUNT(*) FROM nav.[G_L Entry]") == 4
+    assert problems(db) == []
+
+
+@pytest.mark.parametrize("amount", [7, -7])
+def test_a_general_ledger_that_does_not_add_up(posted: Company, db: Database, amount: int) -> None:
+    posted.insert(
+        "G_L Entry",
+        {"Entry No_": 5, "G_L Account No_": "281", "Posting Date": JUNE_1, "Document No_": "X", "Amount": amount},
+    )
+    assert problems(db) == [("general ledger out of balance", "", "X 2026-06-01")]
+
+
+@pytest.mark.parametrize("factor", [2, Decimal("0.5")])
+def test_a_cost_posting_that_somebody_changed(posted: Company, db: Database, factor: Decimal) -> None:
+    # On both sides, so that the ledger still adds up.
+    db.run("UPDATE nav.[G_L Entry] SET [Amount] = %s * [Amount] WHERE [Entry No_] IN (3, 4)", factor)
+    assert problems(db) == [("cost posting with another amount", "", number) for number in ("3", "4")]
+
+
+def test_cost_that_is_called_posted_and_is_not(posted: Company, db: Database) -> None:
+    db.run("DELETE FROM nav.[G_L - Item Ledger Relation] WHERE [Value Entry No_] = 2")
+    assert problems(db) == [("posted cost without an entry", "CENTRAL", "2")]
+
+
+def test_cost_that_nobody_will_post(healthy: Company, db: Database) -> None:
+    db.run("DELETE FROM nav.[Post Value Entry to G_L] WHERE [Value Entry No_] = 2")
+    assert problems(db) == [("cost neither posted nor waiting", "CENTRAL", "2")]

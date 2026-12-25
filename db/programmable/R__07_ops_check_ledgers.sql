@@ -117,6 +117,54 @@ BEGIN
     GROUP BY e.[Location Code], e.[Item No_]
     OPTION (MAXDOP 4);
 
+    -- What one account of the general ledger gains, others lose, in every document and on every day.
+    INSERT INTO #Finding (Problem, LocationCode, ItemNo, Reference, Expected, Actual)
+    SELECT
+        'general ledger out of balance', N'', N'', CONCAT([Document No_], N' ', CONVERT(char(10), [Posting Date], 23)),
+        0, SUM([Amount])
+    FROM nav.[G_L Entry]
+    GROUP BY [Document No_], [Posting Date]
+    HAVING SUM([Amount]) <> 0
+    OPTION (MAXDOP 4);
+
+    -- Cost that the value entries call posted is in the general ledger, on both sides, with the same amount.
+    INSERT INTO #Finding (Problem, LocationCode, ItemNo, Reference, Expected, Actual)
+    SELECT
+        'cost posting with another amount', N'', N'', CAST(g.[Entry No_] AS nvarchar(40)),
+        SIGN(g.[Amount]) * ABS(v.Posted), g.[Amount]
+    FROM nav.[G_L Entry] AS g
+    INNER JOIN
+        (
+            SELECT r.[G_L Entry No_], SUM(e.[Cost Posted to G_L]) AS Posted
+            FROM nav.[G_L - Item Ledger Relation] AS r
+            INNER JOIN nav.[Value Entry] AS e ON e.[Entry No_] = r.[Value Entry No_]
+            GROUP BY r.[G_L Entry No_]
+        ) AS v ON v.[G_L Entry No_] = g.[Entry No_]
+    WHERE ABS(v.Posted) <> ABS(g.[Amount])
+    OPTION (MAXDOP 4);
+
+    INSERT INTO #Finding (Problem, LocationCode, ItemNo, Reference, Expected, Actual)
+    SELECT
+        'posted cost without an entry', v.[Location Code], v.[Item No_], CAST(v.[Entry No_] AS nvarchar(40)),
+        v.[Cost Posted to G_L], 0
+    FROM nav.[Value Entry] AS v
+    WHERE
+        v.[Cost Posted to G_L] <> 0
+        AND NOT EXISTS (SELECT 1 FROM nav.[G_L - Item Ledger Relation] AS r WHERE r.[Value Entry No_] = v.[Entry No_])
+    OPTION (MAXDOP 4);
+
+    -- And the rest of the cost waits for the batch job. What is not on its list never gets posted.
+    INSERT INTO #Finding (Problem, LocationCode, ItemNo, Reference, Expected, Actual)
+    SELECT
+        'cost neither posted nor waiting', v.[Location Code], v.[Item No_], CAST(v.[Entry No_] AS nvarchar(40)),
+        v.[Cost Amount (Actual)], v.[Cost Posted to G_L]
+    FROM nav.[Value Entry] AS v
+    WHERE
+        v.[Cost Posted to G_L] <> v.[Cost Amount (Actual)]
+        AND v.[Inventoriable] = 1
+        AND NOT EXISTS (SELECT 1 FROM nav.[Post Value Entry to G_L] AS q WHERE q.[Value Entry No_] = v.[Entry No_])
+    OPTION (MAXDOP 4);
+
     SELECT Problem, LocationCode, ItemNo, Reference, Expected, Actual
     FROM #Finding
     ORDER BY Problem, LocationCode, ItemNo, Reference;
