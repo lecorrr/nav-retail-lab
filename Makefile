@@ -2,7 +2,7 @@
 .PHONY: help env settings up down load verify stock turnover sheet card best proposal compare slow \
 	jobs backup maintain drill restore deadlocks sql lint test check reset app app-test count \
 	release transfer bc-build bc-up bc-test bc-down prices tags price price-problems off-list \
-	orders at-risk rush collect
+	orders at-risk rush collect post-cost
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -80,6 +80,8 @@ help:
 	@echo "  sheet           what came, went and was left: make sheet FROM=2026-11-01 TO=2026-11-30 STORE=S001"
 	@echo "  card            every movement of an item: make card ITEM=100001 STORE=S001"
 	@echo "  best            what sold best in each store: make best FROM=2026-12-01 TO=2026-12-20"
+	@echo "The month"
+	@echo "  post-cost       post the cost that waits to the general ledger"
 	@echo "Prices"
 	@echo "  prices          what a customer pays for everything: make prices CUSTOMER=S001 DATE=2026-12-21 CARD=CLUB"
 	@echo "  tags            the price tags to change before a store opens: make tags STORE=S001 DATE=2026-12-21"
@@ -141,8 +143,10 @@ define deploy
 	$(SQLCMD) -v CompanyDatabase=$(1) AdminDatabase=$(2) -i /lab/setup/logins.sql
 endef
 
+# A company from before version 0.6 has no general ledger yet. It gets one here, and other companies stay as they are.
 up: settings
 	$(call deploy,$(LAB_DB),$(ADMIN_DB))
+	$(SQLCMD) -d $(LAB_DB) -Q "EXEC sim.PostCostOfThePast"
 	$(SQLCMD) -d $(ADMIN_DB) -Q "EXEC dbo.CreateJobs @DatabaseName = N'$(LAB_DB)'"
 
 down:
@@ -174,6 +178,9 @@ card:
 
 best:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.BestSellers $(PERIOD)"
+
+post-cost:
+	$(SQLCMD) -d $(LAB_DB) -Q "EXEC sim.PostInventoryCost"
 
 prices:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.PriceList @OnDate = '$(DATE)', $(BUYER)"

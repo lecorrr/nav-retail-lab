@@ -8,7 +8,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import pymssql
 import pytest
-from conftest import SALE, Database
+from conftest import SALE, Database, Row
 
 LAST_SUNDAY = dt.date(2026, 12, 20)
 VAT = Decimal("1.2")
@@ -240,3 +240,52 @@ def test_a_load_that_makes_no_sense_is_refused(db: Database, arguments: str, mes
     with pytest.raises(pymssql.Error, match=message):
         db.run(f"EXEC sim.LoadCompany {arguments}")
     assert db.value("SELECT COUNT(*) FROM sim.LoadedCompany") == 0
+
+
+def test_a_company_from_before_the_general_ledger_gets_the_same_one(db: Database) -> None:
+    """Versions up to 0.5 had none, and called every cost posted. The work is interrupted once and goes on."""
+
+    def books() -> list[list[Row]]:
+        return [
+            db.rows(
+                "SELECT [G_L Account No_], [Posting Date], [Global Dimension 1 Code], [Description], [User ID],"
+                " SUM([Amount]) AS total, COUNT(*) AS entries FROM nav.[G_L Entry]"
+                " GROUP BY [G_L Account No_], [Posting Date], [Global Dimension 1 Code], [Description], [User ID]"
+                " ORDER BY 1, 2, 3, 4, 5"
+            ),
+            db.rows("SELECT [Value Entry No_] FROM nav.[Post Value Entry to G_L] ORDER BY 1"),
+            db.rows("SELECT [Entry No_], [Cost Posted to G_L] FROM nav.[Value Entry] ORDER BY 1"),
+            db.rows("SELECT [Location Code], [Inventory Account] FROM nav.[Inventory Posting Setup] ORDER BY 1"),
+        ]
+
+    db.run("EXEC sim.LoadCompany @ScaleName = 'tiny'")
+    before = books()
+    assert db.messages("EXEC sim.PostCostOfThePast") == []
+    for table in (
+        "G_L - Item Ledger Relation",
+        "G_L Entry",
+        "Post Value Entry to G_L",
+        "Inventory Posting Setup",
+        "General Posting Setup",
+        "G_L Account",
+    ):
+        db.run(f"DELETE FROM nav.[{table}]")
+    db.run("UPDATE nav.[Value Entry] SET [Cost Posted to G_L] = [Cost Amount (Actual)]")
+    db.run("UPDATE sim.LoadedCompany SET WeeksInLedger = 0, FinishedAt = NULL")
+    assert db.messages("EXEC sim.PostCostOfThePast") == []  # not while a company is being loaded
+    db.run("UPDATE sim.LoadedCompany SET FinishedAt = SYSUTCDATETIME()")
+
+    ledger = "dbo.[Lab Retail$G_L Entry]"
+    db.run(f"ALTER TABLE {ledger} ADD CONSTRAINT Interruption CHECK ([Posting Date] < '20261111')")
+    try:
+        with pytest.raises(pymssql.Error, match="Interruption"):
+            db.run("EXEC sim.PostCostOfThePast")
+    finally:
+        db.run(f"ALTER TABLE {ledger} DROP CONSTRAINT Interruption")
+    assert db.value("SELECT WeeksInLedger FROM sim.LoadedCompany") == 6
+    assert db.messages("EXEC sim.PostCostOfThePast") == [
+        "general ledger: week 8 of 12",
+        "general ledger: week 12 of 12",
+    ]
+    assert books() == before
+    assert db.rows("EXEC ops.CheckLedgers") == []

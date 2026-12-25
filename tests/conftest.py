@@ -215,6 +215,7 @@ class Company:
                 "Price Includes VAT": 1,
                 "Base Unit of Measure": "PCS",
                 "VAT Prod_ Posting Group": "VAT20",
+                "Inventory Posting Group": "RESALE",
             },
         )
 
@@ -284,10 +285,12 @@ class Company:
         order: str = "",
     ) -> int:
         """One item ledger entry with its value entry. Goods going out are a sale unless told otherwise. Every entry
-        stays open: nothing here applies sales to receipts."""
+        stays open: nothing here applies sales to receipts. The cost waits for the general ledger."""
         self.entry_no += 1
         if entry_type is None:
             entry_type = SALE if quantity < 0 else 0
+        if cost is None:
+            cost = quantity * 10
         moment = on if isinstance(on, dt.datetime) else dt.datetime.combine(on, dt.time())
         shared: dict[str, Value] = {
             "Entry No_": self.entry_no,
@@ -316,10 +319,18 @@ class Company:
                 "Item Ledger Entry Type": entry_type,
                 "Item Ledger Entry No_": self.entry_no,
                 "Item Ledger Entry Quantity": quantity,
-                "Cost Amount (Actual)": quantity * 10 if cost is None else cost,
+                "Cost Amount (Actual)": cost,
                 "Sales Amount (Actual)": sales,
+                "Inventoriable": 1,
+                "Inventory Posting Group": "RESALE",
+                "Gen_ Bus_ Posting Group": "" if entry_type == TRANSFER else "DOMESTIC",
+                "Gen_ Prod_ Posting Group": "RETAIL",
             },
         )
+        if cost:
+            self.insert(
+                "Post Value Entry to G_L", {"Value Entry No_": self.entry_no, "Item No_": item, "Posting Date": moment}
+            )
         return self.entry_no
 
     def transfer_line(

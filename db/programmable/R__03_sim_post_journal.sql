@@ -1,5 +1,6 @@
 -- Turns the waiting journal lines into item ledger and value entries, one of each per line. Entry
--- numbers go on from the last one in the ledger, in journal order.
+-- numbers go on from the last one in the ledger, in journal order. The cost waits for sim.PostInventoryCost
+-- to take it into the general ledger.
 CREATE OR ALTER PROCEDURE sim.PostJournal
 AS
 BEGIN
@@ -88,7 +89,7 @@ BEGIN
         N'',
         j.SourceType,
         j.CostAmount,
-        j.CostAmount,
+        0,
         0,
         CASE WHEN j.EntryType = 4 THEN N'' ELSE N'DOMESTIC' END,
         N'RETAIL',
@@ -113,6 +114,11 @@ BEGIN
         0,
         N''
     FROM sim.JournalLine AS j;
+
+    INSERT INTO nav.[Post Value Entry to G_L] ([Value Entry No_], [Item No_], [Posting Date])
+    SELECT [Entry No_], [Item No_], [Posting Date]
+    FROM nav.[Value Entry]
+    WHERE [Entry No_] > @LastEntryNo AND [Cost Amount (Actual)] <> 0;
 
     TRUNCATE TABLE sim.JournalLine;
 END;

@@ -130,6 +130,7 @@ BEGIN
 
     EXEC sim.CreateMasterData @ScaleName = @ScaleName, @Seed = @Seed;
     EXEC sim.CreatePriceLists;
+    EXEC sim.CreateAccounts;
     EXEC sim.SetLedgerIndexes @Enabled = 0;
 
     DECLARE @WeekNo int = 0, @Posted int, @Entries int;
@@ -138,6 +139,7 @@ BEGIN
         BEGIN TRANSACTION;
         EXEC sim.PostDeliveries @WeekNo = @WeekNo, @Arrive = 1;
         EXEC sim.PostSales @WeekNo = @WeekNo;
+        EXEC sim.PostCostOfWeek @WeekNo = @WeekNo;
         COMMIT TRANSACTION;
 
         SET @WeekNo += 1;
@@ -151,6 +153,7 @@ BEGIN
     -- Next week's goods have left the warehouse, but have not reached the stores.
     BEGIN TRANSACTION;
     EXEC sim.PostDeliveries @WeekNo = @Weeks, @Arrive = 0;
+    EXEC sim.PostCostOfWeek @WeekNo = @Weeks;
     COMMIT TRANSACTION;
 
     RAISERROR (N'settling open entries and building indexes', 0, 1) WITH NOWAIT;
