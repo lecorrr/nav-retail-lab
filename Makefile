@@ -3,7 +3,7 @@
 	jobs backup maintain drill restore deadlocks sql lint test check reset app app-test count \
 	release transfer bc-build bc-up bc-test bc-down prices tags price price-problems off-list \
 	orders at-risk rush collect margin abc matrix aged oldest reconcile causes post-cost month \
-	tills till-causes invoices
+	receipts late-receipts tills till-causes invoices
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -105,8 +105,10 @@ help:
 	@echo "  causes          why they differ, by place and days"
 	@echo "  post-cost       post the cost that waits to the general ledger"
 	@echo "Accounts"
+	@echo "  receipts        the tills of a month send their receipts: make receipts MONTH=2026-11"
 	@echo "  tills           what the stores took in against the sales in the ledger"
 	@echo "  till-causes     why they differ, day by day: make till-causes STORE=S002"
+	@echo "  late-receipts   the tills send everything again, and what was missing with it"
 	@echo "  invoices        the month's tax invoices, as files for M.E.Doc"
 	@echo "Prices"
 	@echo "  prices          what a customer pays for everything: make prices CUSTOMER=S001 DATE=2026-12-21 CARD=CLUB"
@@ -253,6 +255,13 @@ orders:
 
 at-risk:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.WebOrdersAtRisk"
+
+receipts:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "$(IN_MONTH) sim.CreateReceipts @First, @Last; EXEC sim.SendReceipts @First, @Last"
+
+# The connection is back, and every till sends its files once more. What is here already changes nothing.
+late-receipts:
+	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "$(IN_MONTH) sim.SendReceipts @First, @Last, @LateToo = 1"
 
 tills:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "$(IN_MONTH) rpt.TillsAgainstLedger @FromDate = @First, @ToDate = @Last, $(AT_STORE)"
