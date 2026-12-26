@@ -28,6 +28,7 @@ FOR_NOBODY = {
     "EXEC old.StockOnDate @OnDate = '20260601'",
     "EXEC old.CompareReports",
     "EXEC web.SettleOrders",
+    "EXEC till.TakeDocuments 0x",
 }
 
 type Connect = Callable[[str, str], Database]
@@ -72,7 +73,7 @@ def test_the_operator_starts_jobs_but_makes_no_backups_of_his_own(jobs: Database
         operator.run(f"BACKUP DATABASE {COMPANY_DB} TO DISK = '/backup/mine.bak'")
 
 
-@pytest.mark.parametrize("login", ["nav_reports", "nav_planner", "nav_counter", "nav_supervisor", "nav_webshop"])
+@pytest.mark.parametrize("login", sorted(ALLOWED.keys() - {"nav_operator"}))
 def test_the_admin_database_is_closed_to_the_others(connect: Connect, login: str) -> None:
     with pytest.raises(pymssql.Error, match="Login failed"):
         connect(login, ADMIN_DB)

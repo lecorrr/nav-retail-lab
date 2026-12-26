@@ -11,6 +11,7 @@ requires-python = ">=3.13"
 dev = [
     "hypothesis>=6.120",
     "jinja2>=3.1",
+    "lxml>=6",
     "mypy>=1.14",
     "openpyxl>=3.1",
     "pymssql>=2.3.8",
@@ -45,7 +46,7 @@ files = ["tests", "business-central/tools", "reports", "webshop"]
 mypy_path = "tests:business-central/tools:reports:webshop"
 
 [[tool.mypy.overrides]]
-module = ["pymssql", "xlsxwriter.*"]
+module = ["lxml.*", "pymssql", "xlsxwriter.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
