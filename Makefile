@@ -169,10 +169,10 @@ define deploy
 	$(SQLCMD) -v CompanyDatabase=$(1) AdminDatabase=$(2) -i /lab/setup/logins.sql
 endef
 
-# A company from before version 0.6 has no general ledger yet. It gets one here, and other companies stay as they are.
+# A company from an older version gets here what it lacks: a general ledger, and what a tax invoice says about goods.
 up: settings
 	$(call deploy,$(LAB_DB),$(ADMIN_DB))
-	$(SQLCMD) -d $(LAB_DB) -Q "EXEC sim.PostCostOfThePast"
+	$(SQLCMD) -d $(LAB_DB) -Q "EXEC sim.PostCostOfThePast; EXEC sim.AddTaxData"
 	$(SQLCMD) -d $(ADMIN_DB) -Q "EXEC dbo.CreateJobs @DatabaseName = N'$(LAB_DB)'"
 
 down:
