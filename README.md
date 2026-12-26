@@ -6,7 +6,8 @@
 A chain of 40 children's stores on a Navision-style SQL Server database, and what a company like that needs around its
 ERP. T-SQL says what to send to which store, what everything costs, what changed the margin and whether the books
 agree, and it keeps goods for web orders. People count a store with an app, an extension creates the transfer orders in
-Business Central, and a month ends with an Excel workbook and a web page.
+Business Central, and receipts become tax invoices for M.E.Doc and entries for BAS. A month ends with an Excel workbook
+and [a web page](https://lecorrr.github.io/nav-retail-lab/).
 
 [Українською](README.uk.md)
 
@@ -72,9 +73,10 @@ once, each with a bar code scanner. Its windows are in Ukrainian.
 [docs/stocktaking.md](docs/stocktaking.md) says how a count goes, and what happens when something goes wrong.
 
 **The month**, `make month`. The reports on a month as an Excel workbook and as a web page, both in Ukrainian and from
-the same figures.
+the same figures. CI publishes November: [the page](https://lecorrr.github.io/nav-retail-lab/) and
+[the workbook](https://lecorrr.github.io/nav-retail-lab/2026-11.xlsx).
 
-![The page about November](docs/images/month.png)
+[![The page about November](docs/images/month.png)](https://lecorrr.github.io/nav-retail-lab/)
 
 - A change in margin is divided among price, cost, quantity, new goods and gone goods. The parts add up to the kopeck,
   for the chain and for every store and item.
@@ -93,6 +95,19 @@ this says why, and how much each cause makes: not posted yet, posted on another 
   difference.
 
 [docs/general-ledger.md](docs/general-ledger.md) says what each cause means, and what to do about it.
+
+**The accounts of the stores**, `accounting/`. The tills send every receipt in the tax service's own format. From them
+come a comparison with the ledger, a tax invoice for every day, and what the accountants' program has to know.
+
+- A till numbers its documents without a gap, so a receipt that has not come is noticed. Its day gets no tax invoice
+  before everything is there.
+- Every line of a tax invoice is rounded, and together they are still the day's takings without VAT, to the kopeck. Its
+  file is checked against the tax service's schema.
+- Messages to BAS may get lost, come twice or come late, and either database may be restored from a backup. In the end
+  both have the same documents. `make exchange-drill` tries it with a month.
+
+No till, M.E.Doc or BAS stands behind it: the receipts are made from the ledger, and a stand-in answers for BAS.
+[docs/accounting.md](docs/accounting.md) explains the rules, and says what is left out.
 
 **Reports.** `rpt.StockOnDate` shows stock and its cost at the end of any day. `rpt.StockTurnover` gives
 turns, days of stock and margin per category, from the average of every day and not of the two ends.
@@ -155,6 +170,9 @@ make verify
 make turnover
 make month
 make reconcile
+make receipts
+make invoices
+make exchange-drill
 make tags
 make rush
 make proposal
@@ -190,18 +208,19 @@ make bc-down
 
 `make check` runs sqlfluff, ruff and strict mypy, then the tests against a real SQL Server. `make app-test` tests the
 app, and `make bc-test` the extension inside Business Central. CI runs all three, the last one when something that it
-depends on has changed. It also loads the `small` company, checks its ledgers, makes the files of a month, sends 200
-customers after the last pieces of five items, compares the old reports with the new ones and runs the scheduled jobs.
-At the end it deletes the volume with the data and brings the company back from the backup files alone. The files of
-the month can be downloaded from every run.
+depends on has changed. It also loads the `small` company, checks its ledgers, makes the files of a month and its tax
+invoices, sends 200 customers after the last pieces of five items, compares the old reports with the new ones and runs
+the scheduled jobs. At the end it deletes the volume with the data and brings the company back from the backup files
+alone. The files of the month can be downloaded from every run.
 
 Every rule of the replenishment has a test of its own, and a property test looks for a chain that would make the
 warehouse give away more than it has. Another does the same for web orders, and many connections order the same goods
 at once. The reports are compared with ledgers worked out by hand, and with the old ones on random ledgers. Books in
-which anything may go wrong, in any order, have to be explained to the kopeck. Every formula of the workbook is worked
-out again. Backups are restored to moments before and after each other, deadlocks are provoked, and every login tries
-what it must not do. The app is worked by keyboard while its connection is cut and its process killed, and the program
-that takes proposals to Business Central is stopped after each of its calls.
+which anything may go wrong, in any order, have to be explained to the kopeck. The exchange with BAS has to end well
+whatever happens to its messages. Every formula of the workbook is worked out again. Backups are restored to moments
+before and after each other, deadlocks are provoked, and every login tries what it must not do. The app is worked by
+keyboard while its connection is cut and its process killed, and the program that takes proposals to Business Central
+is stopped after each of its calls.
 
 ## Layout
 
@@ -212,16 +231,17 @@ db/programmable/  procedures, functions and views, applied again when they chang
 db/admin/         the same two for nav_admin: backups, restores, maintenance, jobs, deadlocks
 stocktaking/      the app for counting a store, in Object Pascal, with its unit tests
 reports/          the month as an Excel workbook and a web page, in Python
+accounting/       tax invoices for M.E.Doc and the exchange with BAS, in Python, with the tax service's schemas
 webshop/          a web shop reduced to its orders, for make rush
 business-central/ the extension in AL, its tests, and the program that takes proposals there
 tests/            pytest, with a small Navision company to fill by hand
-docs/             guides: the month, the general ledger, prices, web orders, counting, Business Central,
-                  administration, tuning, Navision's tables
+docs/             guides: the month, the general ledger, the accounts, prices, web orders, counting,
+                  Business Central, administration, tuning, Navision's tables
 ```
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the schemas, who may write where, and the decisions behind them.
 
-## Roadmap
+## Versions
 
 | Version | Part |
 |---|---|

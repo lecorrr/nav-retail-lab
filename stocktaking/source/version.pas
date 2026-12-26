@@ -6,7 +6,7 @@ unit Version;
 interface
 
 const
-  ProgramVersion = '0.6.0';
+  ProgramVersion = '0.7.0';
 
 implementation
 

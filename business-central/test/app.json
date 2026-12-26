@@ -2,7 +2,7 @@
   "id": "157090a0-0923-4567-b61b-4dcaf48aa951",
   "name": "Replenishment Proposals Tests",
   "publisher": "lecorrr",
-  "version": "0.6.0.0",
+  "version": "0.7.0.0",
   "brief": "The tests of the extension Replenishment Proposals.",
   "description": "The tests of the extension Replenishment Proposals.",
   "url": "https://github.com/lecorrr/nav-retail-lab",
@@ -11,7 +11,7 @@
       "id": "4fd9cb9a-5a4e-4c1a-b9cc-74cf132db480",
       "name": "Replenishment Proposals",
       "publisher": "lecorrr",
-      "version": "0.6.0.0"
+      "version": "0.7.0.0"
     },
     {
       "id": "d852d5d2-a39d-4179-baeb-f99a19e32510",
