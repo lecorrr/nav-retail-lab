@@ -1,2 +1,5 @@
 * text=auto eol=lf
 *.sql linguist-language=TSQL
+# The tax service's files, byte for byte
+accounting/schemas/J1201016.xsd -text
+accounting/schemas/common_types.xsd -text

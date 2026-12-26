@@ -9,5 +9,6 @@ __pycache__/
 *.bak
 stocktaking/build/
 reports/months/
+accounting/invoices/
 business-central/.cache/
 *.lps
