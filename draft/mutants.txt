@@ -1,0 +1,137 @@
+"""Plants one mistake at a time and says whether a test notices."""
+import os, pathlib, subprocess, sys, time
+P = "db/programmable/"
+TAKE, DAYS, TILLS, VAT, DOCS, EXCH, FILES, SIM = (P + n for n in ("R__30_till_take_documents.sql", "R__31_till_days.sql", "R__32_rpt_tills.sql", "R__33_vat_invoices.sql", "R__34_bas_documents.sql", "R__35_bas_exchange.sql", "R__36_sim_till_files.sql", "R__37_sim_receipts.sql"))
+STAND, XCH, TAX, INV = ("accounting/" + n for n in ("stand_in.py", "exchange.py", "tax_invoice.py", "invoices.py"))
+SQL = [
+ (TAKE, "THEN 'cancel'", "THEN 'note'", "a cancellation is only a note"),
+ (TAKE, "CASE WHEN h.DocType = 0 AND h.DocSubtype = 1 THEN 1 ELSE 0 END,", "0,", "what came back was sold"),
+ (TAKE, "SUBSTRING(h.OrderDate, 5, 4), SUBSTRING(h.OrderDate, 3, 2), SUBSTRING(h.OrderDate, 1, 2)", "SUBSTRING(h.OrderDate, 5, 4), SUBSTRING(h.OrderDate, 1, 2), SUBSTRING(h.OrderDate, 3, 2)", "day and month change places"),
+ (TAKE, "DATEFROMPARTS(SUBSTRING(h.SaleDate, 5, 4), SUBSTRING(h.SaleDate, 3, 2), SUBSTRING(h.SaleDate, 1, 2))", "CAST(NULLIF(h.SaleDate, h.SaleDate) AS date)", "the day of the sale is not read"),
+ (TAKE, "IF @RegisterNo IS NULL OR @RegisterNo <> @LastRegisterNo", "IF @RegisterNo IS NULL", "two tills in a package"),
+ (TAKE, "WHERE Kind IS NULL OR (IsReturn = 1 AND SoldOn IS NULL)", "WHERE Kind IS NULL", "a return without its day"),
+ (TAKE, "WHERE Kind IS NULL OR (IsReturn = 1 AND SoldOn IS NULL)", "WHERE IsReturn = 1 AND SoldOn IS NULL", "a document of an unknown kind"),
+ (TAKE, "@LockMode = 'Exclusive'", "@LockMode = 'Shared'", "the same package over two connections"),
+ (TAKE, " AND k.ContentHash <> d.ContentHash\n", " AND 1 = 0\n", "a number that comes with another content"),
+ (TAKE, "        OR EXISTS (SELECT 1 FROM #Document AS o WHERE o.DocumentNo = d.DocumentNo AND o.ContentHash <> d.ContentHash)\n", "", "two contents for a number in one package"),
+ (TAKE, "        d.Place > 1\n        OR EXISTS", "        EXISTS", "a document twice in one package"),
+ (TAKE, "SELECT @New = @@ROWCOUNT, @Known -= @@ROWCOUNT;", "SELECT @New = @@ROWCOUNT;", "new ones count as known"),
+ (TAKE, "        COALESCE(p.Cash, 0) AS CashAmount,\n        COALESCE(p.Card, 0) AS CardAmount\n", "        COALESCE(p.Card, 0) AS CashAmount,\n        COALESCE(p.Cash, 0) AS CardAmount\n", "cash and cards change places"),
+ (TAKE, "WHERE l.Amount <> r.Amount OR r.CashAmount", "WHERE r.CashAmount", "lines that do not make the total"),
+ (TAKE, "l.Amount, COALESCE(t.VatRate, 0)\n", "l.Amount, COALESCE(t.VatRate, 20)\n", "goods without a letter"),
+ (TAKE, "CHARINDEX(t.TaxLetter, l.TaxLetters) > 0", "CHARINDEX(t.TaxLetter, l.TaxLetters) >= 0", "the first rate for everything"),
+ (TAKE, "r.Part.value('(NORNDSUM/text(), SUM/text())[1]', 'decimal(19, 2)') AS Amount,", "r.Part.value('(SUM/text())[1]', 'decimal(19, 2)') AS Amount,", "a Z report with the rounding in it"),
+ (TAKE, "AND b.Element = 'ZREPRETURN'", "AND b.Element = 'ZREPREALIZ'", "returns of a Z report are its sales"),
+ (DAYS, "AND c.DocumentNo = r.DocumentNo + 1 AND c.Kind", "AND c.DocumentNo > r.DocumentNo AND c.Kind", "a cancellation takes back everything before it"),
+ (DAYS, "SELECT IIF(r.IsReturn = 1, -1, 1) AS Sign", "SELECT 1 AS Sign", "returns above zero"),
+ (DAYS, "CAST(IIF(r.IsReturn = 1, -l.Quantity, l.Quantity) AS decimal(15, 3))", "l.Quantity", "pieces that came back were sold"),
+ (DAYS, "LAG(d.DocumentNo, 1, g.LastNoBefore)", "LAG(d.DocumentNo, 1, d.DocumentNo - 1)", "documents that are missing before the first"),
+ (DAYS, "LAG(d.IssuedAt, 1, CAST(g.OpenedOn AS datetime2(0)))", "LAG(d.IssuedAt, 1, d.IssuedAt)", "the days on which the first ones may have been"),
+ (DAYS, "i.IssuedAt < DATEADD(DAY, 2, @LastDay)", "i.IssuedAt < DATEADD(DAY, 1, @LastDay)", "a shift past midnight"),
+ (DAYS, "x.Day >= g.OpenedOn AND (g.ClosedOn IS NULL OR x.Day <= g.ClosedOn)", "x.Day >= g.OpenedOn", "a till that is no longer in use"),
+ (DAYS, "x.Day >= g.OpenedOn AND (g.ClosedOn", "(g.ClosedOn", "a till that was not there yet"),
+ (DAYS, "            WHEN k.LastDay < e.Day THEN CONCAT(N'nothing has come since ', k.LastDay)\n", "", "a till that has fallen silent"),
+ (DAYS, "            WHEN k.RegisterNo IS NULL THEN N'nothing has come yet'\n", "", "a till that has never sent anything"),
+ (DAYS, "WHEN o.FirstDay <= e.Day THEN", "WHEN o.FirstDay < e.Day THEN", "a shift that is still open"),
+ (DAYS, "d.DocumentNo > k.LastZReportNo AND d.Kind = 'receipt'", "d.DocumentNo > k.LastZReportNo", "a note after the Z report"),
+ (DAYS, "            s.SalesCount <> s.SalesCountHere\n            OR s.SalesAmount", "            s.SalesAmount", "the number of receipts on a Z report"),
+ (DAYS, "            OR s.SalesAmount <> s.SalesAmountHere\n", "", "the sales on a Z report"),
+ (DAYS, "            OR s.ReturnsAmount <> s.ReturnsAmountHere\n", "", "the returns on a Z report"),
+ (TILLS, "CAST(SUM(Amount) * 100 / (100 + VatRate) AS decimal(19, 2)) AS WithoutVat", "SUM(CAST(Amount * 100 / (100 + VatRate) AS decimal(19, 2))) AS WithoutVat", "every receipt is rounded"),
+ (EXCH, "    EXEC bas.OpenExchange;\n    EXEC bas.StartOver;\n", "    EXEC bas.OpenExchange;\n", "everything once more is nothing"),
+ (TAKE, "COALESCE(SUM(l.Amount), 0) AS Amount FROM #Line", "SUM(l.Amount) AS Amount FROM #Line", "a receipt without lines"),
+ (TILLS, "        WHERE c.Amount <> 0\n", "        WHERE c.Amount > 0\n", "what is missing in the ledger"),
+ (TILLS, " AND f.Cause = 'no receipt'\n", "\n", "a note at the wrong cause"),
+ (TILLS, "COUNT(DISTINCT Day) AS Days", "COUNT(*) AS Days", "two tills that wait on one day"),
+ (TILLS, "AND [Posting Date] < DATEADD(DAY, 1, @ToDate)", "AND [Posting Date] < @ToDate", "the last day in the ledger"),
+ (TILLS, "FULL JOIN InLedger", "LEFT JOIN InLedger", "sales without a receipt"),
+ (VAT, "IIF(DAY(@Day) <= 15, 5, 18)", "IIF(DAY(@Day) < 15, 5, 18)", "the 15th"),
+ (VAT, "CAST(SUM(l.VatAmount) AS decimal(19, 2)) AS VatAmount  -- the form", "SUM(l.VatAmount) AS VatAmount  -- the form", "the total of each rate"),
+ (VAT, "CAST(SUM(z.SalesVat - z.ReturnsVat) AS decimal(19, 2)) AS Vat", "CAST(SUM(z.SalesVat) AS decimal(19, 2)) AS Vat", "the VAT of returns on Z reports"),
+ (VAT, "@LockMode = 'Exclusive'", "@LockMode = 'Shared'", "two accountants at once"),
+ (VAT, "ORDER BY IIF(Problem IS NULL, 1, 0), LocationCode, DeskNo", "ORDER BY LocationCode, DeskNo", "a problem in the second store"),
+ (VAT, "WHERE l.SoldOn = l.Day AND d.WasMade = 0 AND d.Problem IS NULL", "WHERE d.WasMade = 0 AND d.Problem IS NULL", "goods of an earlier day that came back"),
+ (VAT, "SELECT IIF(b.LeastQuantity < 0, 0, b.PieceAmount) AS PieceAmount", "SELECT b.PieceAmount", "a piece that came back at another price"),
+ (VAT, "WHEN s.Quantity < 0 OR s.Amount < 0 THEN", "WHEN 1 = 0 THEN", "more came back than was sold"),
+ (VAT, "LEN(i.[Tariff No_]) NOT IN (4, 6, 8, 10)", "LEN(i.[Tariff No_]) = 0", "a tariff code of five digits"),
+ (VAT, "i.[Tariff No_] LIKE N'%[^0-9]%' OR LEN", "LEN", "a tariff code with a letter"),
+ (VAT, "WHEN o.IsImported = 1 AND LEN(i.[Tariff No_]) < 10", "WHEN 1 = 0", "imported goods with a short code"),
+ (VAT, "            WHEN i.[Country_Region of Origin Code] = N'' THEN N'it has no country of origin'\n", "", "goods whose origin nobody has entered"),
+ (VAT, "IIF(i.[Country_Region of Origin Code] <> N'UA', 1, 0)", "0", "nothing is imported"),
+ (VAT, "ON x.VatProdPostingGroup = i.[VAT Prod_ Posting Group] AND s.VatRate = 0", "ON x.VatProdPostingGroup = i.[VAT Prod_ Posting Group]", "goods with a benefit that were sold with VAT"),
+ (VAT, "                CAST(s.SoFar * 100 / (100 + s.VatRate) AS decimal(19, 2))\n                - CAST((s.SoFar - s.Amount) * 100 / (100 + s.VatRate) AS decimal(19, 2)) AS BaseAmount", "                CAST(s.Amount * 100 / (100 + s.VatRate) AS decimal(19, 2)) AS BaseAmount", "every line rounded by itself"),
+ (VAT, "IIF(n.Amount = t.TakingsOfDay, 'made before', 'receipts changed')", "'made before'", "a receipt that comes after the invoice"),
+ (VAT, "                HAVING SUM(l.Quantity) <> 0\n", "", "the kopeck that is left of goods that came back"),
+ (VAT, "WHERE l.SoldOn = l.Day AND d.WasMade = 1", "WHERE d.WasMade = 1", "a later return is not a late receipt"),
+ (VAT, "SUM(Takings) OVER (PARTITION BY Day) AS TakingsOfDay", "Takings AS TakingsOfDay", "a day with two invoices"),
+ (DOCS, "AND v.[Posting Date] < DATEADD(DAY, 1, @LastDay)", "AND v.[Posting Date] < @LastDay", "what the goods of the last day cost"),
+ (DOCS, "ON d.Day = CAST(v.[Posting Date] AS date)", "ON 1 = 1", "the cost of another day"),
+ (DOCS, "    WHERE l.[Use As In-Transit] = 0\n", "", "the road is a store"),
+ (DOCS, "        AND v.[Posting Date] >= @BeginsOn\n    OPTION", "    OPTION", "goods that came before the books begin"),
+ (DOCS, "        i.Day >= @BeginsOn\n        AND\n", "", "sales before the books begin"),
+ (DOCS, "            EXISTS (SELECT 1 FROM #New AS n WHERE n.EntryType = 1 AND n.Day = i.Day)\n            OR NOT EXISTS", "            NOT EXISTS", "a cost that is corrected later"),
+ (DOCS, "    WHERE n.EntryType = 0;\n", "    WHERE n.EntryType = 0 AND e.[Entry No_] < 0;\n", "goods from vendors"),
+ (DOCS, "        CAST(COALESCE(i.VatAmount * s.SoFar / NULLIF(s.OfAll, 0), 0) AS decimal(19, 2))\n        - CAST(COALESCE(i.VatAmount * (s.SoFar - s.Amount) / NULLIF(s.OfAll, 0), 0) AS decimal(19, 2)) AS VatAmount", "        CAST(COALESCE(i.VatAmount * s.Amount / NULLIF(s.OfAll, 0), 0) AS decimal(19, 2)) AS VatAmount", "every share of the VAT rounded by itself"),
+ (DOCS, "        WHERE SoldOn = Day\n", "", "returns of an earlier day in the VAT"),
+ (DOCS, "AND Day = s.Day AND SoldOn = Day\n", "AND Day = s.Day\n", "returns of an earlier day in the goods"),
+ (DOCS, "        SELECT LocationCode, Day FROM #Takings\n        UNION\n", "", "a store day that the ledger does not have"),
+ (DOCS, "        SELECT LocationCode, Day FROM #Takings\n        UNION\n        SELECT LocationCode, Day FROM #Cost\n", "        SELECT DISTINCT LocationCode, Day FROM #Takings\n", "a store day without a receipt"),
+ (DOCS, "WHERE c.Content COLLATE Latin1_General_100_BIN2 <> d.Content", "WHERE 1 = 1", "everything is new every time"),
+ (DOCS, "        d.IsConfirmed = 0,\n        d.RefusedBecause = NULL\n", "        d.IsConfirmed = 0\n", "a refused document that was put right"),
+ (EXCH, "    SET e.LastSentNo = n.No, e.EverythingAfterNo = n.No\n", "    SET e.EverythingAfterNo = e.LastSentNo\n", "numbers that were used before a restore"),
+ (EXCH, "IF EXISTS (SELECT 1 FROM bas.Exchange WHERE RecoveryFork <> @Fork)", "IF 1 = 0", "a restore is not noticed"),
+ (EXCH, "IIF(ConfirmedNo <= EverythingAfterNo, N'true', N'false')", "N'false'", "what no longer exists stays in BAS"),
+ (EXCH, "IIF(ConfirmedNo <= EverythingAfterNo, N'true', N'false')", "N'true'", "every message says that the rest does not exist"),
+ (EXCH, "OR Day IS NULL OR Day <= @UpTo)", "OR Day IS NULL OR Day < @UpTo)", "the last day is kept back"),
+ (EXCH, "WHERE FirstSentIn IS NOT NULL AND IsConfirmed = 0 AND RefusedBecause IS NULL;", "WHERE FirstSentIn IS NOT NULL AND IsConfirmed = 0;", "refused documents go out every time"),
+ (EXCH, "IF @MessageNo <= @LastTakenNo", "IF @MessageNo < @LastTakenNo", "a message of BAS twice"),
+ (EXCH, "ELSE IF @TakenNo > @LastSentNo OR @ConfirmedNo > @LastTakenNo", "ELSE IF @ConfirmedNo > @LastTakenNo", "BAS has messages that nobody here has sent"),
+ (EXCH, "ELSE IF @TakenNo > @LastSentNo OR @ConfirmedNo > @LastTakenNo", "ELSE IF @TakenNo > @LastSentNo", "BAS knows that more was taken here"),
+ (EXCH, "IF @TakenNo < @WasConfirmedNo", "IF 1 = 0", "BAS has gone back"),
+ (EXCH, "WHERE FirstSentIn > @TakenNo AND (IsConfirmed = 1 OR RefusedBecause IS NOT NULL);", "WHERE FirstSentIn > @TakenNo AND IsConfirmed = 1;", "refusals that BAS has forgotten"),
+ (EXCH, "WHERE d.FirstSentIn <= r.SentIn AND d.IsConfirmed = 0;", "WHERE d.IsConfirmed = 0;", "a refusal of what has changed since"),
+ (EXCH, "UPDATE bas.Document SET FirstSentIn = NULL, RefusedBecause = NULL WHERE RefusedBecause IS NOT NULL;", "UPDATE bas.Document SET RefusedBecause = NULL WHERE RefusedBecause IS NOT NULL;", "sent again under its old number"),
+ (EXCH, "@LockMode = 'Exclusive'", "@LockMode = 'Shared'", "two exchanges at once"),
+ (STAND, "if head.confirmed_no > state.last_taken:", "if head.confirmed_no < 0:", "stand-in: it does not say that it has gone back"),
+ (STAND, "if head.taken_no > state.last_sent:", "if head.taken_no < 0:", "stand-in: numbers that it has used before"),
+ (STAND, "(day = '' OR day > ?)", "day > ?", "a vendor that no longer exists"),
+ (STAND, "if head.no <= state.last_taken:", "if head.no < state.last_taken:", "stand-in: a message twice"),
+ (XCH, "if document[\"State\"] in (\"sent\", \"BAS has it\")", "if document[\"State\"] == \"sent\"", "a comparison that finds what is not there"),
+ (XCH, "    return 1 if differ else 0\n", "    return 0\n", "a difference does not fail the command"),
+ (TAX, "from decimal import ROUND_HALF_UP, Decimal", "from decimal import ROUND_DOWN as ROUND_HALF_UP, Decimal", "the VAT of a rate is cut off"),
+ (TAX, "1 if line[\"IsImported\"] else None", "1", "everything is imported"),
+ (INV, "return 1 if late else 0", "return 0", "a late receipt does not fail the command"),
+ (SIM, "AND (p.IsLate = 0 OR @LateToo = 1)", "", "nothing stays in the stores"),
+ (SIM, "IIF(p.PackageId % 20 = 0, 2, 1)", "1", "no till sends anything twice"),
+ (SIM, "IIF(v.PaysByCard = 1, l.Amount, ROUND(l.Amount * 2, 0) / 2)", "l.Amount", "cash is not rounded"),
+ (SIM, "p.Pieces * b.UnitPrice * (1 - b.Discount)", "p.Pieces * b.UnitPrice", "no discounts"),
+ (SIM, "b.Pieces + IIF(b.ItemNo = v.ReturnedItemNo, 1, 0)", "b.Pieces", "what comes back was never sold"),
+ (FILES, "IIF(h.Kind = 'return', h.IssuedOn, NULL) AS [CHECKHEAD/ORDERRETDATE]", "NULL AS [CHECKHEAD/ORDERRETDATE]", "a simulated return without its day"),
+ (FILES, "WHERE c.RegisterNo = t.RegisterNo AND c.DocumentNo = t.DocumentNo + 1 AND c.Kind = 'cancel'", "WHERE 1 = 0", "a Z report with receipts that were taken back"),
+]
+which = sys.argv[1]
+env = dict(os.environ)
+survived = []
+TESTS = [f"tests/test_{n}.py" for n in ("tills", "tax_invoices", "tax_invoice_files", "bas_documents", "exchange", "simulated_receipts")]
+for f, old, new, what in SQL:
+    p = pathlib.Path(f); t = p.read_text()
+    assert t.count(old) == 1, (f, what, t.count(old))
+if which == "count": print(len(SQL)); sys.exit()
+AGAIN = ("a receipt without lines", "lines that do not make the total", "goods that came before the books begin", "what the goods of the last day cost", "the cost of another day", "a cost that is corrected later")
+if which == "again": SQL = [m for m in SQL if m[3] in AGAIN]; assert len(SQL) == len(AGAIN), len(SQL)
+part, parts = map(int, which.split("/")) if "/" in which else (0, 1)
+if "/" not in which and which != "again": SQL = [m for m in SQL if which in m[3]]
+for f, old, new, what in SQL[part::parts]:
+    p = pathlib.Path(f); t = p.read_text()
+    p.write_text(t.replace(old, new))
+    start = time.monotonic()
+    try:
+        m = subprocess.run(["docker", "compose", "run", "--rm", "migrate"], env=env | {"LAB_DB": "nav_lab_test"}, capture_output=True, text=True)
+        assert m.returncode == 0, (what, m.stdout[-1500:])
+        r = subprocess.run(["uv", "run", "pytest", "-q", "-x", *TESTS], capture_output=True, text=True)
+        names = [l.split("::")[1].split(" - ")[0] for l in r.stdout.splitlines() if l.startswith(("FAILED", "ERROR"))]
+    finally:
+        p.write_text(t)
+    print("noticed " if r.returncode else "SURVIVED", f"{time.monotonic() - start:4.0f} s", p.name, "|", what, "|", ", ".join(names[:3]), flush=True)
+    if not r.returncode: survived.append(what)
+print("survived:", survived)

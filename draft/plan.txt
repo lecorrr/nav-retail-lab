@@ -1,0 +1,42 @@
+"""The operators of the slow statements of a report with their own time: python draft/plan.txt "EXEC ..." [least ms of a statement]"""
+import os, sys
+import xml.etree.ElementTree as ET
+import pymssql
+N = "{http://schemas.microsoft.com/sqlserver/2004/07/showplan}"
+db = pymssql.connect(server="127.0.0.1", port="14330", user="sa", password=os.environ["MSSQL_SA_PASSWORD"], database="nav_lab", autocommit=True, timeout=3000)
+def results(sql):
+    cur = db.cursor(); cur.execute(sql); out = []
+    while True:
+        if cur.description: out.append(([c[0] for c in cur.description], cur.fetchall()))
+        if not cur.nextset(): return out
+def clock(op):
+    info = op.find(f"{N}RunTimeInformation")
+    if info is None: return 0, 0, 0
+    threads = info.findall(f"{N}RunTimeCountersPerThread")
+    return max(int(t.get("ActualElapsedms", 0)) for t in threads), sum(int(t.get("ActualCPUms", 0)) for t in threads), sum(int(t.get("ActualRows", 0)) for t in threads)
+def children(node):
+    for child in node:
+        if child.tag == f"{N}RelOp": yield child
+        elif child.tag not in (f"{N}RunTimeInformation",): yield from children(child)
+def what(op):
+    objects = [o.get("Table", "").strip("[]").replace("Lab Retail$", "")[:28] + " " + o.get("Index", "").strip("[]")[-9:] for o in op.iter(f"{N}Object")][:1] if "Scan" in op.get("PhysicalOp") or "Seek" in op.get("PhysicalOp") else []
+    return " ".join(objects)
+def show(op, depth, least):
+    ms, cpu, rows = clock(op); below = list(children(op))
+    own = ms - max([clock(c)[0] for c in below], default=0)
+    spill = "SPILL" if op.find(f"{N}Warnings/{N}SpillToTempDb") is not None else ""
+    if own >= least or depth < 1: print(f"    {'  ' * depth}{op.get('PhysicalOp')} ({op.get('LogicalOp')}) own ~{own} ms, all {ms} ms, cpu {cpu}, rows {rows} of {float(op.get('EstimateRows')):.0f} {what(op)} {spill}")
+    for c in below: show(c, depth + 1, least)
+least = int(sys.argv[2]) if len(sys.argv) > 2 else 150
+results(sys.argv[1])
+for names, rows in results(f"SET STATISTICS XML ON; {sys.argv[1]}; SET STATISTICS XML OFF"):
+    if "XML Showplan" not in names[0]: continue
+    for statement in ET.fromstring(rows[0][0]).iter(f"{N}StmtSimple"):
+        plan = statement.find(f"{N}QueryPlan")
+        if plan is None or plan.find(f"{N}RelOp") is None: continue
+        ms = clock(plan.find(f"{N}RelOp"))[0]
+        stats = plan.find(f"{N}QueryTimeStats"); total = int(stats.get("ElapsedTime")) if stats is not None else ms
+        if total < least: continue
+        grant = plan.find(f"{N}MemoryGrantInfo")
+        print(f"  {total} ms, compile {plan.get('CompileTime')} ms, dop {plan.get('DegreeOfParallelism')}, grant {int(grant.get('GrantedMemory', 0)) // 1024 if grant is not None else 0} MB: {' '.join(statement.get('StatementText').split())[:110]}")
+        show(plan.find(f"{N}RelOp"), 0, max(15, total // 25))

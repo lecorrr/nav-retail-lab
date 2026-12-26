@@ -1,0 +1,3 @@
+for m in "2026-11" "2026-12"; do echo "MONTH $m"; uv run python draft/figures.txt $m 2> /dev/null; done
+docker compose exec -T sql du -sm /var/opt/mssql/data
+docker compose exec -T sql bash -c 'ls -la /var/opt/mssql/data' | grep -E "mdf|ldf|ndf"

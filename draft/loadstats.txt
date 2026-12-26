@@ -1,0 +1,20 @@
+"""Which statements took the most time so far, from the plan cache and from Query Store."""
+import os, pymssql
+db = pymssql.connect(server="127.0.0.1", port="14330", user="sa", password=os.environ["MSSQL_SA_PASSWORD"], database="nav_lab", autocommit=True, timeout=600)
+cur = db.cursor(as_dict=True)
+cur.execute("SELECT * FROM sim.LoadedCompany"); print(cur.fetchall())
+print("plan cache")
+cur.execute("""SELECT TOP (30) OBJECT_NAME(t.objectid, t.dbid) AS p, s.execution_count AS n, s.total_elapsed_time / 1000000 AS s, s.max_elapsed_time / 1000 AS max_ms, s.last_elapsed_time / 1000 AS last_ms,
+ s.total_logical_reads / s.execution_count AS reads, s.last_logical_reads AS last_reads,
+ REPLACE(REPLACE(SUBSTRING(t.text, s.statement_start_offset / 2 + 1, 90), CHAR(10), ' '), CHAR(13), '') AS q
+ FROM sys.dm_exec_query_stats AS s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) AS t WHERE OBJECT_SCHEMA_NAME(t.objectid, t.dbid) = 'sim' ORDER BY s.total_elapsed_time DESC""")
+for r in cur.fetchall(): print(f"{r['p'] or '':22.22} {r['n']:4} runs {r['s']:6} s, max {r['max_ms']:7} ms, last {r['last_ms']:6} ms, {r['reads']:9} reads, last {r['last_reads']:9} | {r['q']}")
+print("query store")
+cur.execute("EXEC sys.sp_query_store_flush_db")
+cur.execute("""SELECT TOP (36) OBJECT_NAME(q.object_id) AS p, SUM(r.count_executions) AS n, SUM(r.avg_duration * r.count_executions) / 1e6 AS s, MAX(r.max_duration) / 1000 AS max_ms,
+ SUM(r.avg_logical_io_reads * r.count_executions) / SUM(r.count_executions) AS reads, MAX(r.max_logical_io_reads) AS max_reads, COUNT(DISTINCT p.plan_id) AS plans,
+ LEFT(REPLACE(REPLACE(MAX(CAST(t.query_sql_text AS nvarchar(1000))), CHAR(10), ' '), CHAR(13), ''), 110) AS q
+ FROM sys.query_store_runtime_stats AS r INNER JOIN sys.query_store_plan AS p ON p.plan_id = r.plan_id INNER JOIN sys.query_store_query AS q ON q.query_id = p.query_id
+ INNER JOIN sys.query_store_query_text AS t ON t.query_text_id = q.query_text_id WHERE OBJECT_SCHEMA_NAME(q.object_id) = 'sim'
+ GROUP BY q.object_id, q.query_text_id ORDER BY s DESC""")
+for r in cur.fetchall(): print(f"{r['p'] or '':22.22} {r['n']:4} runs {r['s']:7.1f} s, max {r['max_ms']:9.0f} ms, {r['reads']:10.0f} reads, max {r['max_reads']:9}, {r['plans']} plans | {' '.join(r['q'].split())}")

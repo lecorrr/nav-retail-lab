@@ -1,0 +1,17 @@
+"""The figures of a month as compressed JSON in the log, to work on the workbook and the page without a server."""
+import base64, dataclasses, gzip, json, os, sys, time
+sys.path[:0] = ["reports"]
+import pymssql
+from figures import Month, read
+db = pymssql.connect(server="127.0.0.1", port="14330", user="nav_reports", password=os.environ["NAV_REPORTS_PASSWORD"], database="nav_lab", autocommit=True, timeout=3000)
+def ask(sql, *v):
+    t = time.perf_counter()
+    with db.cursor(as_dict=True) as cur:
+        cur.execute(sql, v); r = list(cur.fetchall()) if cur.description else []
+    print(f"{time.perf_counter() - t:6.2f} s {len(r):5} rows  {sql[:60]} {v}", file=sys.stderr)
+    return r
+m = Month.parse(sys.argv[1]); f = read(ask, m, Month.parse(sys.argv[2]) if len(sys.argv) > 2 else m.before)
+text = json.dumps(dataclasses.asdict(f), default=str, ensure_ascii=False)
+b = base64.b64encode(gzip.compress(text.encode(), 9)).decode(); print("BEGIN FIGURES", len(text), len(b))
+for i in range(0, len(b), 4000): print(b[i:i + 4000])
+print("END FIGURES")

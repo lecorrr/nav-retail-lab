@@ -1,0 +1,27 @@
+"""Does the comparison with Business Central notice a wrong rule in SQL Server?"""
+import os, pathlib, subprocess
+folder = pathlib.Path("db/programmable")
+POST, REPORT = "R__05_sim_general_ledger.sql", "R__26_rpt_general_ledger.sql"
+SQL = [
+ (POST, "WHEN 0 THEN g.[Direct Cost Applied Account]", "WHEN 0 THEN g.[COGS Account]", "a purchase against the cost of sales"),
+ (POST, "WHEN 0 THEN N'Direct Cost Applied' WHEN 1 THEN N'COGS' ELSE", "WHEN 1 THEN N'COGS' WHEN 0 THEN N'Purchase' ELSE", "another word in the text"),
+ (POST, "k.Kind, SIGN(c.Amount)", "k.Kind", "goods that came and goods that went in one entry"),
+ (POST, "stock.[No_] = s.[Inventory Account] AND stock.[Blocked] = 0", "stock.[No_] = s.[Inventory Account]", "a blocked account takes entries"),
+ (POST, "q.[Posting Date] < DATEADD(DAY, 1, @UpTo)", "q.[Posting Date] < @UpTo", "a day too few"),
+ (POST, "(0, p.OtherAccountNo, CONCAT(p.Kind, N' - Inventory'), -p.Amount)", "(0, p.OtherAccountNo, CONCAT(p.Kind, N' - Inventory'), p.Amount)", "both sides in debit"),
+ (REPORT, "WHERE [Posting Date] < DATEADD(DAY, 1, @OnDate)\n        GROUP BY [G_L Account No_]", "WHERE [Posting Date] < @OnDate\n        GROUP BY [G_L Account No_]", "the balance of the day before"),
+ (REPORT, "WHERE [Posting Date] < DATEADD(DAY, 1, @OnDate)\n                GROUP BY [Item No_], [Location Code]", "WHERE [Posting Date] < DATEADD(DAY, 2, @OnDate)\n                GROUP BY [Item No_], [Location Code]", "the stock of the day after"),
+ (POST, "ON g.[Gen_ Bus_ Posting Group] = v.[Gen_ Bus_ Posting Group]", "ON g.[Gen_ Bus_ Posting Group] = N'DOMESTIC'", "transfers on the accounts of corrections"),
+]
+def run(what):
+    m = subprocess.run(["docker", "compose", "run", "--rm", "migrate"], env=os.environ | {"LAB_DB": "nav_lab_test"}, capture_output=True, text=True)
+    assert m.returncode == 0, m.stdout[-800:]
+    r = subprocess.run(["uv", "run", "pytest", "-q", "-x", "tests/test_business_central_ledger.py"], capture_output=True, text=True)
+    print("noticed" if r.returncode else "passed", "|", what, "|", r.stdout.strip().splitlines()[-1], flush=True)
+run("as it is")
+for name, old, new, what in SQL:
+    p = folder / name; t = p.read_text(); assert t.count(old) == 1, (what, t.count(old))
+    p.write_text(t.replace(old, new))
+    try: run(what)
+    finally: p.write_text(t)
+run("as it is again")

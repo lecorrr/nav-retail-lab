@@ -1,0 +1,57 @@
+"""What the reports of 0.6 cost on a loaded company, and what they say."""
+import os, statistics, sys, time
+from collections import Counter, defaultdict
+import pymssql
+db = pymssql.connect(server="127.0.0.1", port="14330", user="sa", password=os.environ["MSSQL_SA_PASSWORD"], database="nav_lab", autocommit=True, timeout=3000)
+def rows(sql, *v):
+    cur = db.cursor(as_dict=True); cur.execute(sql, v)
+    r = cur.fetchall() if cur.description else []
+    while cur.nextset(): pass
+    return r
+def table(rs, n=12):
+    if not rs: print("  (nothing)"); return
+    names = list(rs[0]); text = [[("" if r[c] is None else str(r[c])) for c in names] for r in rs[:n]]
+    w = [max(len(c), *(len(t[i]) for t in text)) for i, c in enumerate(names)]
+    for t in [names, *text]: print("  " + "  ".join(x.ljust(w[i]) for i, x in enumerate(t)).rstrip())
+def timed(name, sql, *v, show=0):
+    ts = []
+    for _ in range(RUNS):
+        t = time.perf_counter(); r = rows(sql, *v); ts.append(time.perf_counter() - t)
+    print(f"\n{name}: {len(r)} rows, " + ", ".join(f"{t:.2f}" for t in ts) + " s", flush=True)
+    if show: table(r, show)
+    return r
+RUNS = 2 if rows("SELECT ScaleName AS s FROM sim.LoadedCompany")[0]["s"] == "full" else 4
+print("sizes", RUNS)
+table(rows("""SELECT o.name AS name, SUM(IIF(p.index_id < 2, p.row_count, 0)) AS n, CAST(SUM(p.used_page_count) / 128.0 AS decimal(9, 1)) AS mb
+ FROM sys.dm_db_partition_stats AS p INNER JOIN sys.objects AS o ON o.object_id = p.object_id WHERE o.is_ms_shipped = 0 GROUP BY o.name ORDER BY mb DESC"""), 14)
+rows("DBCC FREEPROCCACHE WITH NO_INFOMSGS")
+D, M1, M2 = "20261220", "20261101", "20261130"
+timed("reconcile 30 Nov", "EXEC rpt.StockAgainstLedger %s", M2, show=9)
+timed("reconcile 20 Dec", "EXEC rpt.StockAgainstLedger %s", D, show=9)
+timed("causes 30 Nov", "EXEC rpt.LedgerDifferences %s", M2, show=30)
+timed("causes 20 Dec", "EXEC rpt.LedgerDifferences %s", D, show=30)
+for by in ("category", "store", "item"): timed(f"margin by {by}", "EXEC rpt.MarginChange %s, %s, @By = %s", M1, M2, by, show=12)
+timed("arrivals", "EXEC rpt.StockByArrival %s", D, show=5)
+timed("aged", "EXEC rpt.AgedStock %s", D, show=20)
+r = timed("oldest", "EXEC rpt.OldestStock %s", D, show=15)
+r = timed("abc", "EXEC rpt.AbcXyz %s", D, show=15)
+by = defaultdict(list)
+for x in r:
+    if x["Abc"] != "N": by[x["ItemCategoryCode"]].append(x)
+print("\nby category: items, median a week, median variation, noise of a random buyer, classes")
+for c, xs in sorted(by.items()):
+    mu = statistics.median(float(x["WeeklyQty"]) for x in xs)
+    print(f"  {c:10} {len(xs):4} {mu:7.1f} {statistics.median(float(x['VariationPercent']) for x in xs):6.0f} {100 / max(mu, .01) ** .5:6.0f}  {dict(sorted(Counter(x['Xyz'] for x in xs).items()))}")
+timed("matrix", "EXEC rpt.AbcXyzMatrix %s", D, show=14)
+timed("matrix by margin", "EXEC rpt.AbcXyzMatrix %s, @By = 'margin'", D, show=14)
+timed("abc of S001", "EXEC rpt.AbcXyz %s, @LocationCode = 'S001'", D, show=3)
+t = time.perf_counter(); rows("EXEC ops.CheckLedgers"); print(f"\ncheck ledgers {time.perf_counter() - t:.1f} s")
+timed("last day", "EXEC rpt.LastDayOfSales", show=1)
+print("\nprocedures")
+for r in rows("SELECT OBJECT_SCHEMA_NAME(object_id) + '.' + OBJECT_NAME(object_id) AS n, execution_count AS c, last_elapsed_time / 1000.0 AS ms, last_worker_time / 1000.0 AS cpu, last_logical_reads AS reads FROM sys.dm_exec_procedure_stats WHERE database_id = DB_ID() ORDER BY 1"):
+    print(f"  {r['n']:32} {r['c']:4} runs, last {float(r['ms']):9.0f} ms, cpu {float(r['cpu']):9.0f} ms, {r['reads']:10} reads")
+print("\nthe heaviest statements")
+for r in rows("""SELECT TOP (22) OBJECT_NAME(t.objectid) AS p, s.execution_count AS c, s.last_elapsed_time / 1000 AS ms, s.last_worker_time / 1000 AS cpu, s.last_logical_reads AS reads, s.last_spills AS spills, s.last_grant_kb / 1024 AS grant_mb, s.last_used_grant_kb / 1024 AS used_mb,
+ LEFT(REPLACE(REPLACE(SUBSTRING(t.text, s.statement_start_offset / 2 + 1, 110), CHAR(10), ' '), CHAR(13), ''), 110) AS q
+ FROM sys.dm_exec_query_stats AS s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) AS t WHERE OBJECT_SCHEMA_NAME(t.objectid, t.dbid) IN ('rpt', 'ops') ORDER BY s.last_elapsed_time DESC"""):
+    print("  ", dict(r))

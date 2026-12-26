@@ -1,0 +1,675 @@
+name: draft
+
+# Only on the branch draft-0.7, while part 0.7 is being written.
+on:
+  push:
+    branches: [draft-0.7]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: draft-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  sql:
+    if: contains(github.event.head_commit.message, 'sql')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make lint
+      - run: make env
+      - run: make test
+      - if: failure()
+        run: docker compose logs --tail 100 sql
+
+  some:
+    if: contains(github.event.head_commit.message, 'some')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make env
+      - run: PYTEST_ADDOPTS="$(cat draft/pytest.txt)" make test
+
+  deadlock:
+    if: contains(github.event.head_commit.message, 'deadlock')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [old, new]
+        machine: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make env
+      - run: bash draft/deadlock.sh ${{ matrix.variant }}
+
+  explore:
+    if: contains(github.event.head_commit.message, 'explore')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make env
+      - run: sed -i 's/max_examples=[0-9]*/max_examples=400/' tests/test_exchange.py tests/test_tills.py tests/test_tax_invoices.py
+      - run: PYTEST_ADDOPTS="-q --durations=8 tests/test_exchange.py tests/test_tills.py tests/test_tax_invoices.py" make test
+
+  whole:
+    if: contains(github.event.head_commit.message, 'whole')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make env
+      - run: make up 2>&1 | tail -3
+      - run: SCALE=${{ contains(github.event.head_commit.message, 'wholesmall') && 'small' || 'full' }} bash draft/whole.sh
+      - run: docker stats --no-stream
+
+  try:
+    if: contains(github.event.head_commit.message, 'try')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make env
+      - run: make up
+      - run: bash draft/try.sh
+
+  profile:
+    if: contains(github.event.head_commit.message, 'profile')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make env
+      - run: make up 2>&1 | tail -1
+      - run: make load SCALE=small 2>&1 | tail -1
+      - run: |
+          set -a; . ./.env; set +a
+          bash draft/try.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: month
+          path: reports/months
+          if-no-files-found: ignore
+
+  bc:
+    if: contains(github.event.head_commit.message, 'bc')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make env
+      - name: Business Central with the extensions of 0.5.0
+        run: |
+          git checkout -q v0.5.0 -- business-central
+          make bc-up 2>&1 | tail -8
+          git checkout -q HEAD -- business-central
+          git status --short
+      - name: Compile
+        run: make bc-build
+      - name: The new ones over them
+        run: |
+          make bc-up 2>&1 | tail -12
+          make bc-test
+      - name: Does the comparison notice a wrong rule
+        run: |
+          set -a; . ./.env; set +a; export NAVLAB_PORT=14330 BC_API=http://127.0.0.1:7052/BC/api BC_ODATA=http://127.0.0.1:7048/BC/ODataV4
+          uv run python draft/bc_mutants.txt
+      - name: From SQL Server and back
+        if: always()
+        run: |
+          make up > /dev/null 2>&1
+          make load SCALE=small 2>&1 | tail -1
+          make proposal 2>&1 | tail -3
+          make release
+          make transfer
+          make verify
+          docker stats --no-stream
+      - name: Logs
+        if: always()
+        run: |
+          docker logs navlab-bc-bc-1 2>&1 | grep -E 'entrypoint|ERROR|WARN' | head -50
+          docker logs navlab-bc-bc-1 2>&1 | tail -60
+
+  big:
+    if: contains(github.event.head_commit.message, 'big')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        scale: ${{ fromJSON(contains(github.event.head_commit.message, 'bigsmall') && '["small"]' || '["small", "full"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make env
+      - run: make up 2>&1 | tail -5
+      - run: time make load SCALE=${{ matrix.scale }} 2>&1 | tail -3
+      - run: make verify
+      - name: The commands
+        run: |
+          show() { printf '\n## make %s\n' "$*"; make --no-print-directory "$@" 2>&1 | head -${LINES_SHOWN:-14}; }
+          show reconcile; LINES_SHOWN=30 show causes; show reconcile DATE=2026-12-20; show margin; show margin BY=store; show abc; show matrix; LINES_SHOWN=26 show aged; show oldest; show oldest STORE=S001 DAYS=250; time make month; time make month MONTH=2026-12 AGAINST=2025-12
+      - name: Measure
+        run: |
+          set -a; . ./.env; set +a
+          uv run python draft/measure.txt
+      - name: The batch job
+        run: |
+          make post-cost; make reconcile DATE=2026-12-20; make rush | tail -2; make collect; make verify; make post-cost; make verify
+      - run: docker stats --no-stream
+
+  clock:
+    if: contains(github.event.head_commit.message, 'clock')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # Half past midnight in Kyiv in winter and in summer, and a day that few years have
+        when: ["2026-12-26 22:20:00", "2027-07-15 21:20:00", "2028-02-29 12:00:00"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make env
+      - run: docker compose --profile "*" pull --quiet || docker compose pull --quiet
+      - run: bash draft/clock.txt "${{ matrix.when }}"
+
+  older:
+    if: contains(github.event.head_commit.message, 'older')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [v0.1.1, v0.2.0, v0.3.0, v0.4.0, v0.5.0]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - name: A company that an older version has loaded
+        run: |
+          set -o pipefail
+          git -c advice.detachedHead=false checkout -q ${{ matrix.version }}
+          uv sync --locked -q
+          make env; make up 2>&1 | tail -1; make load SCALE=small 2>&1 | tail -1; make proposal | tail -1
+      - name: The new version over it
+        run: |
+          set -o pipefail
+          git -c advice.detachedHead=false checkout -q "$GITHUB_SHA"
+          uv sync --locked -q
+          make env; make up 2>&1 | tail -4
+          make verify
+          make receipts
+          make tills
+          make till-causes | tee causes.txt; test "$(grep -c '^2026' causes.txt)" = 4
+          make late-receipts invoices exchange exchange-drill | tail -30
+          make jobs
+
+  mutants:
+    if: contains(github.event.head_commit.message, 'mutants')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["again"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make env
+      - run: make test 2>&1 | tail -3
+      - run: |
+          set -a; . ./.env; set +a; export NAVLAB_PORT=14330
+          uv run python draft/mutants.txt ${{ matrix.part }}
+
+  upgrade:
+    if: contains(github.event.head_commit.message, 'upgrade')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Version 0.6.0, as it is on the desktop
+        run: |
+          set -o pipefail
+          cp draft/dump.txt /tmp/dump.py
+          git -c advice.detachedHead=false checkout -q v0.6.0
+          uv sync --locked -q
+          make env
+          make up 2>&1 | tail -1
+          make load SCALE=small 2>&1 | tail -1
+          make proposal | tail -1
+          make release | tail -1
+          make backup 2>&1 | tail -1
+          set -a; . ./.env; set +a
+          uv run python /tmp/dump.py ledger | tee old.txt
+      - name: The new version over it
+        run: |
+          git -c advice.detachedHead=false checkout -q "$GITHUB_SHA"
+          uv sync --locked -q
+          make up && exit 1 || echo "that is right: a password is missing"
+          make month && exit 1 || echo "and that too"
+          set -eo pipefail
+          make env
+          time make up 2>&1 | tail -30
+          make verify
+          set -a; . ./.env; set +a
+          uv run python draft/dump.txt ledger | diff old.txt - && echo "the ledger is as it was"
+          make receipts
+          make tills
+          make till-causes
+          make invoices
+          make exchange
+          make late-receipts
+          make till-causes
+          make invoices exchange exchange-drill
+          uv run python draft/dump.txt all | tee upgraded.txt
+          make proposal | tail -1
+          make month
+          make rush | tail -4
+          make jobs
+          make backup 2>&1 | tail -1
+          make drill 2>&1 | tail -3
+      - name: A company that is loaded now
+        run: |
+          set -o pipefail
+          echo yes | make reset 2>&1 | tail -1
+          make load SCALE=small 2>&1 | tail -1
+          make receipts invoices > /dev/null 2>&1
+          make late-receipts > /dev/null 2>&1
+          make invoices > /dev/null 2>&1
+          set -a; . ./.env; set +a
+          uv run python draft/dump.txt all > loaded.txt
+          diff upgraded.txt loaded.txt && echo "the same"
+          make exchange
+      - if: failure()
+        run: docker compose logs --tail 60 sql
+
+  disk:
+    if: contains(github.event.head_commit.message, 'disk')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        scale: [small, full]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: make env > /dev/null; make up 2>&1 | tail -1
+      - run: time make load SCALE=${{ matrix.scale }} 2>&1 | tail -1
+      - run: uv sync --locked -q; set -a; . ./.env; set +a; uv run python draft/loadstats.txt
+      - run: |
+          files() { docker compose exec -T sql bash -c 'ls -l /var/opt/mssql/data | grep -E "nav_lab|tempdb|templog"; ls -lR /backup; cat /sys/fs/cgroup/memory.peak'; }
+          files
+          make backup 2>&1 | tail -2
+          files
+          time make month
+          files
+
+  used:
+    if: contains(github.event.head_commit.message, 'used')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - name: Version 0.6.0 after a day with it
+        run: |
+          set -o pipefail
+          git -c advice.detachedHead=false checkout -q v0.6.0
+          uv sync --locked -q
+          make env; make up 2>&1 | tail -1
+          make load SCALE=small 2>&1 | tail -1
+          make rush KEEP=1 | tail -2
+          make collect 2>&1 | tail -3
+          make proposal | tail -2; make release | tail -2
+          make post-cost
+          make verify
+          make backup 2>&1 | tail -1
+      - name: The new version over it
+        run: |
+          set -o pipefail
+          git -c advice.detachedHead=false checkout -q "$GITHUB_SHA"
+          make env; make up 2>&1 | tail -3
+          make verify
+          make receipts MONTH=2026-10
+          make receipts
+          make invoices MONTH=2026-10 | tail -4
+          make invoices | tail -4
+          make exchange CLOSED=2026-10-31
+          make exchange AGAIN=1
+          make late-receipts MONTH=2026-10
+          make late-receipts
+          make receipts MONTH=2026-12
+          make tills MONTH=2026-12
+          make till-causes MONTH=2026-12 | head -30
+          make late-receipts MONTH=2026-12
+          for month in 2026-10 2026-11 2026-12; do make invoices MONTH=$month | tail -5; done
+          make exchange
+          make exchange EVERYTHING=1
+          for month in 2026-10 2026-11 2026-12; do make exchange-drill MONTH=$month; done
+          make exchange
+          make receipts MONTH=2026-10 || echo "that is all of October, as before"
+          make receipts MONTH=2026-09 && exit 1 || echo "and that is right"
+          make receipts MONTH=2027-02 && exit 1 || echo "and that is right"
+          make invoices MONTH=2027-02 | tail -3
+          make post-cost
+          make exchange
+          make verify
+          make jobs
+          make backup 2>&1 | tail -1
+      - name: Lose the database, and restore it to a moment before the last invoices
+        run: |
+          set -o pipefail
+          make backup 2>&1 | tail -1
+          sleep 2; at=$(date -u '+%Y-%m-%d %H:%M:%S'); sleep 2
+          cp -r accounting/invoices /tmp/invoices
+          make sql <<< "DELETE FROM vat.InvoiceLine; DELETE FROM vat.Invoice; UPDATE bas.Document SET IsConfirmed = 0;" 2>&1 | tail -3
+          make invoices | tail -3
+          diff -r /tmp/invoices accounting/invoices | head -5 || true
+          make exchange
+          make backup 2>&1 | tail -1
+          make restore AT="$at" 2>&1 | tail -2
+          printf '%s\n' 'USE master;' GO 'DROP DATABASE nav_lab; ALTER DATABASE nav_lab_copy MODIFY NAME = nav_lab;' GO | make sql 2>&1 | tail -3
+          make up 2>&1 | tail -1
+          make exchange
+          make verify
+
+  port:
+    if: contains(github.event.head_commit.message, 'port8080')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - name: Another project has port 8080
+        run: |
+          printf '%s\n' 'import os, pty, sys' 'sys.exit(os.waitstatus_to_exitcode(pty.spawn(["bash", "-c", sys.argv[1]])))' > ~/in_terminal.py
+          printf '%s\n' 'say() { printf "\n\n########## %s\n" "$1"; }' 'run() { say "$1"; python3 ~/in_terminal.py "$1" < /dev/null; }' > ~/tty.sh
+          uv sync --locked -q; make env | tail -1
+          docker run -d --name other-project-web-1 -p 8080:80 nginx:alpine > /dev/null
+          . ~/tty.sh
+          run 'make bc-up' && exit 1 || echo 'it fails, as on the desktop'
+      - name: The page on the other port
+        run: |
+          echo BC_WEBCLIENT_PORT=8088 >> .env
+          make bc-up 2>&1 | tail -1
+          curl -sSi http://localhost:8088/ | head -20
+          curl -sS -o /tmp/page.html -c /tmp/jar -L -w '%{http_code} %{url_effective} %{num_redirects}\n' http://localhost:8088/
+          grep -o '<title>[^<]*</title>' /tmp/page.html | head -2; grep -o 'localhost:[0-9]*' /tmp/page.html | sort | uniq -c
+          grep -c 8080 /tmp/page.html || true
+          token=$(grep -o 'name="__RequestVerificationToken"[^>]*value="[^"]*"' /tmp/page.html | sed 's/.*value="//; s/"$//')
+          password=$(grep '^BC_PASSWORD=' .env | cut -d= -f2-)
+          curl -sS -o /tmp/in.html -b /tmp/jar -c /tmp/jar -L -w '%{http_code} %{url_effective}\n' --data-urlencode "UserName=LAB" --data-urlencode "Password=$password" --data-urlencode "__RequestVerificationToken=$token" 'http://localhost:8088/SignIn' || true
+          grep -o '<title>[^<]*</title>' /tmp/in.html | head -2; grep -c 8080 /tmp/in.html || true
+          make bc-down 2>&1 | tail -1
+
+  heavy:
+    if: contains(github.event.head_commit.message, 'heavy')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - name: Version 0.5.0 with the largest company
+        run: |
+          set -o pipefail
+          git -c advice.detachedHead=false checkout -q v0.5.0
+          uv sync --locked -q
+          make env
+          make up 2>&1 | tail -1
+          make load SCALE=full 2>&1 | tail -1
+          docker compose exec -T sql du -sm /var/opt/mssql/data
+      - name: The new version over it
+        run: |
+          set -o pipefail
+          git -c advice.detachedHead=false checkout -q "$GITHUB_SHA"
+          uv sync --locked -q
+          time make up 2>&1 | tail -12
+          docker compose exec -T sql bash -c 'du -sm /var/opt/mssql/data; ls -la /var/opt/mssql/data' | grep -E "mdf|ldf|ndf|data"
+          set -a; . ./.env; set +a; uv run python draft/loadstats.txt
+          make reconcile
+          make verify
+          make margin
+      - if: always()
+        run: docker compose logs --tail 60 sql; docker stats --no-stream; df -h /
+
+  commits:
+    if: contains(github.event.head_commit.message, 'walk')
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: list
+        run: echo "list=$(git log --reverse --format='{"sha":"%H","name":"%f"}' 7834dcb.."$(cat draft/release.sha)" | jq -sc .)" | tee -a "$GITHUB_OUTPUT"
+
+  walk:
+    needs: commits
+    name: walk ${{ matrix.commit.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        commit: ${{ fromJSON(needs.commits.outputs.list) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.commit.sha }}
+          fetch-depth: 2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: newest
+          fetch-depth: 1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: mv newest "$RUNNER_TEMP/newest" && uv sync --locked && make env
+      - run: git log --format='%h %an <%ae> %cn <%ce>%n%B' -1; git diff --stat HEAD~ | cat
+      - run: make check 2>&1 | tail -60; exit "${PIPESTATUS[0]}"
+      - name: The app, if this commit touches it
+        run: |
+          set -o pipefail
+          git diff --name-only HEAD~ | grep -qE '^stocktaking/|test_stocktaking' || exit 0
+          sudo apt-get update -q | tail -1
+          sudo apt-get install -y -q lazarus tdsodbc xvfb openbox xdotool | tail -1
+          make app-test 2>&1 | tail -40
+      - name: The extension, if this commit touches it
+        run: |
+          set -o pipefail
+          git diff --name-only HEAD~ | grep -qE '^business-central/|test_business' || exit 0
+          if [ -f business-central/bc.sh ]; then make bc-up 2>&1 | tail -20; make bc-test 2>&1 | tail -60; exit; fi
+          cp -r --update=none "$RUNNER_TEMP"/newest/business-central/{bc.sh,compose.yaml,lab} business-central/
+          business-central/bc.sh build 2>&1 | tail -30
+
+  rehearsal:
+    if: contains(github.event.head_commit.message, 'rehearsal')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: draft-checkout
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+          working-directory: draft-checkout
+      - name: The desktop as it is today
+        run: |
+          mkdir -p ~/projects ~/Downloads; cp draft-checkout/draft/*.bundle ~/Downloads/
+          git clone -q https://github.com/lecorrr/nav-retail-lab.git ~/projects/nav-retail-lab
+          cd ~/projects/nav-retail-lab && git log --oneline -1 | cat
+          make env > /dev/null; make up > /dev/null 2>&1; make load SCALE=small 2>&1 | tail -1; make proposal | tail -1
+          printf '%s\n' 'say() { printf "\n\n########## %s\n" "$1"; }' 'run() { say "$1"; python3 ~/in_terminal.py "$1" < /dev/null; }' > ~/tty.sh
+          printf '%s\n' 'import os, pty, sys' 'sys.exit(os.waitstatus_to_exitcode(pty.spawn(["bash", "-c", sys.argv[1]])))' > ~/in_terminal.py
+      - name: Secrets
+        run: |
+          v=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/gitleaks/gitleaks/releases/latest | sed 's#.*/v##')
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v$v/gitleaks_${v}_linux_x64.tar.gz" | tar -xz -C /tmp gitleaks
+          git clone -q ~/Downloads/*.bundle /tmp/scan && /tmp/gitleaks git --no-banner /tmp/scan
+      - name: The steps of the handover
+        run: |
+          . ~/tty.sh; cd ~/projects/nav-retail-lab
+          run 'sha256sum ~/Downloads/*.bundle'
+          run 'git pull --ff-only ~/Downloads/nav-retail-lab-0.7.0.bundle main'
+          run 'make env'
+          run 'make up'
+          run 'make receipts'
+          run 'make tills till-causes'
+          run 'make invoices'
+          run 'make exchange'
+          run 'make late-receipts invoices exchange'
+          run 'make exchange-drill'
+          run 'make check'
+          run 'git status --short'
+      - name: The other commands of this version
+        run: |
+          . ~/tty.sh; cd ~/projects/nav-retail-lab
+          run 'make'
+          run 'ls -l accounting/invoices/2026-11 | head -4'
+          run 'make tills STORE=S003'
+          run 'make exchange EVERYTHING=1'
+          run 'make exchange CLOSED=2026-11-30'
+          run 'make receipts MONTH=2026-12'
+          run 'make invoices MONTH=2026-12'
+          run 'make exchange AGAIN=1'
+          run 'make month'
+          run 'make month NOTE="Company and figures are made up: https://github.com/lecorrr/nav-retail-lab"'
+          run 'make verify'
+          run 'make backup' | tail -2  # the job may have met the load
+          run 'make jobs'
+      - name: Business Central
+        run: |
+          . ~/tty.sh; cd ~/projects/nav-retail-lab
+          run 'make bc-up' | tail -12
+          run 'make bc-test' | grep -E "total,|passed|failed"
+          run 'make bc-down' | tail -8
+          run 'git status --short'
+      - if: failure()
+        run: docker ps -a; docker logs --tail 80 navlab-bc-bc-1 || true

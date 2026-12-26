@@ -1,0 +1,34 @@
+"""A line for each table: how many rows, and a hash of what is in them. Columns that only the newer version has, and the
+source of a sale, are left out of the ledger."""
+import hashlib, os, sys
+import pymssql
+db = pymssql.connect(server="127.0.0.1", port="14330", user="sa", password=os.environ["MSSQL_SA_PASSWORD"], database="nav_lab", autocommit=True, timeout=3000)
+cur = db.cursor()
+LEDGER = ["Item Ledger Entry", "Value Entry", "Transfer Line", "Transfer Header", "Stockkeeping Unit", "Location", "Vendor", "Item Category", "Item Cross Reference"]
+PRICES = ["Item", "Sales Price", "Sales Line Discount", "Customer", "Customer Price Group", "Customer Discount Group", "Item Discount Group", "VAT Posting Setup"]
+def dump(name, table, skip=()):
+    cur.execute("SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(%s) AND system_type_id <> 189 ORDER BY column_id", (table,))
+    columns = [r[0] for r in cur.fetchall() if r[0] not in skip]
+    cur.execute("SELECT c.name FROM sys.index_columns AS i JOIN sys.columns AS c ON c.object_id = i.object_id AND c.column_id = i.column_id JOIN sys.indexes AS x ON x.object_id = i.object_id AND x.index_id = i.index_id WHERE i.object_id = OBJECT_ID(%s) AND x.is_primary_key = 1 ORDER BY i.key_ordinal", (table,))
+    key = [r[0] for r in cur.fetchall()]
+    cur.execute(f"SELECT {', '.join(f'[{c}]' for c in columns)} FROM {table} ORDER BY {', '.join(f'[{c}]' for c in key)}")
+    h, n = hashlib.sha256(), 0
+    for r in cur: h.update(repr(r).encode()); n += 1
+    print(name, n, h.hexdigest()[:16], flush=True)
+whole = sys.argv[1] != "ledger"
+for t in LEDGER + PRICES if whole else LEDGER:
+    dump(t, f"dbo.[Lab Retail${t}]", (("Source No_", "Source Type") + (() if whole else ("Cost Posted to G_L",))) if "Entry" in t else ())
+if whole:
+    dump("places", "web.ServingLocation")
+    for t in ("G_L Account", "Inventory Posting Setup", "General Posting Setup", "Post Value Entry to G_L"): dump(t, f"dbo.[Lab Retail${t}]")
+    # Their numbers go on from another number in a company that had none.
+    cur.execute("SELECT [G_L Account No_], [Posting Date], [Global Dimension 1 Code], [User ID], [Description], COUNT(*), SUM([Amount]) FROM nav.[G_L Entry] GROUP BY [G_L Account No_], [Posting Date], [Global Dimension 1 Code], [User ID], [Description] ORDER BY 1, 2, 3, 4, 5")
+    h, n = hashlib.sha256(), 0
+    for r in cur: h.update(repr(r).encode()); n += 1
+    print("G_L Entry, by account, day and text", n, h.hexdigest()[:16])
+    cur.execute("SELECT v.[Entry No_], COUNT(*), SUM(ABS(g.[Amount])) FROM nav.[Value Entry] AS v JOIN nav.[G_L - Item Ledger Relation] AS r ON r.[Value Entry No_] = v.[Entry No_] JOIN nav.[G_L Entry] AS g ON g.[Entry No_] = r.[G_L Entry No_] GROUP BY v.[Entry No_] ORDER BY 1")
+    h, n = hashlib.sha256(), 0
+    for r in cur: h.update(repr(r).encode()); n += 1
+    print("the entries behind each value entry", n, h.hexdigest()[:16])
+    for t, skip in (("till.Register", ()), ("till.Document", ("TakenAt",)), ("till.Receipt", ()), ("till.ReceiptLine", ()), ("till.ZReport", ()), ("vat.Invoice", ("MadeOn", "InvoiceId")), ("vat.InvoiceLine", ("InvoiceId",)),
+                    ("vat.Signer", ()), ("vat.Unit", ()), ("dbo.[Lab Retail$Company Information]", ())): dump(t, t, skip)

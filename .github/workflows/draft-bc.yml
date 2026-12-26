@@ -1,0 +1,42 @@
+name: Business Central
+
+# Apart from the rest, because it downloads 3.5 GB from Microsoft, and only when something it depends on has changed.
+on:
+  push:
+    branches: [draft-0.7]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bc-${{ github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  extension:
+    if: contains(github.event.head_commit.message, 'copies')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make env
+      - run: make bc-up
+      - run: make bc-test
+      - name: Take a proposal for ten stores there and back
+        run: |
+          make up
+          make load SCALE=small
+          make proposal
+          make release
+          make transfer
+          make verify
+      - name: Business Central's log
+        if: failure()
+        run: docker logs --tail 200 navlab-bc-bc-1

@@ -1,0 +1,19 @@
+#!/bin/bash
+# clock.txt "2027-07-15 21:20:00": the tests and the web orders at another time (UTC), then the right time again
+set -u
+sudo systemctl stop chrony 2> /dev/null; sudo systemctl stop systemd-timesyncd 2> /dev/null
+real=$(date +%s); up=$(cut -d. -f1 /proc/uptime)
+sudo date -u -s "$1"
+work() {
+  set -e
+  make test 2>&1 | tail -25; [ "${PIPESTATUS[0]}" = 0 ]
+  make up > /dev/null 2>&1
+  make load SCALE=small 2>&1 | tail -3
+  make rush KEEP=1; make orders | tail -n +2 | head -6; make at-risk | tail -n +2; make collect; make orders | tail -n +2; make verify; make rush; make jobs
+  make receipts; make till-causes; make invoices | tail -5; make exchange; make late-receipts; make invoices | tail -3; make exchange; make exchange-drill
+}
+export -f work
+bash -o pipefail -c work; status=$?
+date -u
+sudo date -u -s "@$((real + $(cut -d. -f1 /proc/uptime) - up))"
+exit $status

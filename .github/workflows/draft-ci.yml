@@ -1,0 +1,171 @@
+name: CI
+
+on:
+  push:
+    branches: [draft-0.7]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.sha }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.11.32"
+
+jobs:
+  check:
+    if: contains(github.event.head_commit.message, 'copies')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make lint
+      - run: make env
+      - name: Tests against SQL Server
+        run: make test
+      - name: Load the small company and check its ledgers
+        run: |
+          make up
+          make load SCALE=small
+          make verify
+          make proposal
+      - name: The month, and the stock against the general ledger
+        env:
+          NOTE: "Компанія вигадана, її цифри змодельовано. Код: https://github.com/lecorrr/nav-retail-lab"
+        run: |
+          make margin abc matrix aged oldest reconcile causes > /dev/null
+          make month
+          make month MONTH=2026-12 AGAINST=2025-12
+          make post-cost
+          make verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: month
+          path: reports/months
+          if-no-files-found: error
+      - name: A month of receipts, its tax invoices, and BAS
+        run: |
+          make receipts tills till-causes invoices
+          make exchange CLOSED=2026-11-05
+          make exchange AGAIN=1
+          make late-receipts tills till-causes invoices exchange
+          make exchange-drill
+          make exchange
+      - name: Prices, and 200 customers after the last pieces
+        run: |
+          make prices tags price price-problems off-list > /dev/null
+          make rush
+          make rush STORE=CENTRAL KEEP=1
+          make orders at-risk
+          make collect
+          make verify
+      - name: Compare the old reports with the new ones
+        run: |
+          make turnover sheet card best > /dev/null
+          make compare
+          make slow
+      - name: Run the scheduled jobs
+        run: |
+          make backup
+          make maintain
+          make drill
+          make jobs
+          make deadlocks
+      - name: Start again, as after a reboot
+        run: |
+          docker compose restart sql
+          make up
+          make verify
+      - name: Lose the data, and get it back from the backup files alone
+        run: |
+          make stock > before.txt
+          moment=$(date -u '+%F %T')
+          sleep 1
+          make backup
+          docker compose down
+          docker volume rm nav-retail-lab_sql-data
+          make up
+          make restore AT="$moment"
+          docker compose exec -T sql /opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa \
+            -Q "DROP DATABASE nav_lab; ALTER DATABASE nav_lab_copy MODIFY NAME = nav_lab"
+          make up
+          make stock | diff before.txt -
+          make exchange
+      - name: Server log
+        if: failure()
+        run: docker compose logs --tail 200 sql
+
+  pages:
+    # The page about November for everybody, at https://lecorrr.github.io/nav-retail-lab. As long as GitHub Pages is
+    # off in the settings of the repository, this only says how to switch it on.
+    needs: check
+    if: contains(github.event.head_commit.message, 'copies')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pages: read
+    outputs:
+      source: ${{ steps.ask.outputs.source }}
+    steps:
+      - id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2> /dev/null) || source=off
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+          [ "$source" = workflow ] || echo "gh api -X POST repos/$GITHUB_REPOSITORY/pages -f build_type=workflow"
+
+  publish:
+    needs: pages
+    if: needs.pages.outputs.source == 'off' && contains(github.event.head_commit.message, 'copies')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: month
+          path: months
+      - run: |
+          mkdir site
+          cp months/2026-11.html site/index.html
+          cp months/2026-11.xlsx site/
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+      - run: ls -la site && grep -c '<html' site/index.html
+
+  app:
+    if: contains(github.event.head_commit.message, 'copies')
+    # The version of Ubuntu that has Lazarus 4.4 in its packages.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Install Lazarus, and a screen that nobody sees
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q lazarus tdsodbc xvfb openbox xdotool
+      - run: make env
+      - run: make app-test
+      - name: Server log
+        if: failure()
+        run: docker compose logs --tail 200 sql

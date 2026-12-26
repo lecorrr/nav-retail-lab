@@ -1,0 +1,22 @@
+"""Time and reads of every statement of a report, compile time included: python draft/profile.txt "EXEC ..." """
+import os, re, sys, time
+import pymssql
+db = pymssql.connect(server="127.0.0.1", port="14330", user="sa", password=os.environ["MSSQL_SA_PASSWORD"], database="nav_lab", autocommit=True, timeout=3000)
+said = []
+db._conn.set_msghandler(lambda state, severity, server, procedure, line, text: said.append((procedure.decode(), line, text.decode())))
+def run(sql):
+    cur = db.cursor(); cur.execute(sql); n = 0
+    while True:
+        if cur.description: n += len(cur.fetchall())
+        if not cur.nextset(): return n
+for sql in sys.argv[1:]:
+    run(sql); said.clear()
+    run("SET STATISTICS TIME, IO ON"); t = time.perf_counter(); n = run(sql); s = time.perf_counter() - t; run("SET STATISTICS TIME, IO OFF")
+    print(f"\n#### {sql}: {n} rows, {s:.2f} s"); compile_ms = 0; reads = []
+    for procedure, line, text in said:
+        if m := re.search(r"parse and compile time:\s*CPU time = (\d+) ms,\s*elapsed time = (\d+) ms", text): compile_ms += int(m[2])
+        elif m := re.search(r"Execution Times:\s*CPU time = (\d+) ms,\s*elapsed time = (\d+) ms", text):
+            if int(m[2]) + compile_ms > 9: print(f"  {procedure:22} line {line:4}: {m[2]:>6} ms, cpu {m[1]:>6}, compile before it {compile_ms:5}   {' '.join(reads)}")
+            compile_ms, reads = 0, []
+        else:
+            reads += [f"{re.sub(r'_{5,}.*', '', a).replace('Lab Retail$', '')}={b}/{c}" for a, b, c in re.findall(r"Table '([^']*)'\. Scan count (\d+), logical reads (\d+)", text) if int(c) > 300]
