@@ -46,6 +46,11 @@ PRICE_FIELDS = {
 
 # Child tables first, so foreign keys never stand in the way.
 TABLES = (
+    "till.ZReport",
+    "till.ReceiptLine",
+    "till.Receipt",
+    "till.Document",
+    "till.Register",
     "web.OfferedPrice",
     "web.OfferedStock",
     "web.WebOrderLine",
