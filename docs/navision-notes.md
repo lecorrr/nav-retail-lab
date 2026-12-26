@@ -117,3 +117,13 @@ The cost of goods gets there in a second step.
 What was counted reaches the ledger through the physical inventory journal. Its lines have the quantity by the books and
 the quantity found, and posting writes the difference: entry type 2 when there is more than the books say, and 3 when
 there is less. `cnt.ListJournalLines` gives a closed count in this form.
+
+## What the tax service asks for
+
+A tax invoice needs two fields that the goods have anyway: `[Tariff No_]` of the item, its code in the customs tariff,
+and `[Country_Region of Origin Code]`, which says whether it is imported. `Company Information` has one record with a
+blank key. In it, `[Registration No_]` is the company's number in the state register, and `[VAT Registration No_]` the
+one that it has as a payer of VAT.
+
+`[VAT Prod_ Posting Group]` says which rate the goods have. The rate on the receipt is what counts, because the customer
+has paid it.
