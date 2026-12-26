@@ -95,6 +95,10 @@ files and needs nothing that was on the server.
    make verify
    ```
 
+What has come in since that moment comes in once more. The tills send their documents again (`make late-receipts`), and
+`make invoices` gives the tax invoices the numbers that they had. `make exchange` notices the restore by itself and
+tells BAS everything again.
+
 ## The whole computer is gone
 
 That takes a copy of the backups somewhere else, which nothing here makes by itself. The folder must not exist yet:
