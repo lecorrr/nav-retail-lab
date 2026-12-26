@@ -1,4 +1,4 @@
-"""What the tills send, and that each document is stored once."""
+"""What the tills send, and when a day is complete."""
 
 from __future__ import annotations
 
@@ -36,6 +36,12 @@ def stored(db: Database) -> dict[str, list[tuple[Any, ...]]]:
         ]
         for table in TABLES
     }
+
+
+def problems(db: Database, first: dt.date, last: dt.date) -> dict[tuple[str, int, int], str]:
+    """Store, till and day of June with what is wrong with it."""
+    rows = db.rows("SELECT * FROM till.DayOfRegister(%s, %s) WHERE Problem IS NOT NULL", first, last)
+    return {(row["LocationCode"], row["DeskNo"], row["Day"].day): row["Problem"] for row in rows}
 
 
 def test_a_receipt_is_stored_with_its_goods_and_what_was_paid(stores: Company, db: Database) -> None:
@@ -100,6 +106,7 @@ def test_it_does_not_matter_how_often_and_in_what_order_documents_come(
         assert send(db, till, part) == (len(new), len(part) - len(new))
         seen |= new
     assert [row[1] for row in stored(db)["till.Document"]] == numbers
+    assert problems(db, JUNE_1, JUNE_1) == {}
     everything = stored(db)
     assert send(db, till) == (0, len(numbers))
     assert stored(db) == everything
@@ -167,3 +174,119 @@ def test_the_program_in_a_store_sends_documents_and_can_do_nothing_else(stores: 
             db.rows("SELECT 1 FROM till.Document")
     finally:
         db.run("REVERT")
+
+
+def test_a_day_is_complete_when_every_number_is_here_and_the_shift_is_closed(stores: Company, db: Database) -> None:
+    till = open_till(db)
+    till.sell(Line("1001"))
+    send(db, till)
+    assert problems(db, JUNE_1, JUNE_1 + DAY) == {
+        ("S001", 1, 1): "the shift has no Z report yet",
+        ("S001", 1, 2): "nothing has come since 2026-06-01",
+    }
+    till.close()
+    send(db, till)
+    assert list(problems(db, JUNE_1, JUNE_1 + DAY)) == [("S001", 1, 2)]
+    # On the second the store was closed. The next number shows that nothing is missing.
+    till.at(JUNE_1 + 2 * DAY)
+    till.note()
+    send(db, till)
+    assert problems(db, JUNE_1, JUNE_1 + 2 * DAY) == {}
+
+
+def test_missing_numbers_hold_up_every_day_that_they_may_belong_to(stores: Company, db: Database) -> None:
+    till = open_till(db, last_no_before=100)
+    for number in range(5):
+        till.at(JUNE_1 + number * DAY)
+        till.sell(Line("1001"))
+        till.close()
+    send(db, till, [101, 102, 103, 104, 107, 108, 110])
+    missing = "documents are missing from number {} on"
+    # 105 and 106 are from the second, the third or the fourth, as far as anybody can tell.
+    assert problems(db, JUNE_1, JUNE_1 + 4 * DAY) == {
+        ("S001", 1, 2): missing.format(105),
+        ("S001", 1, 3): missing.format(105),
+        ("S001", 1, 4): missing.format(105),
+        ("S001", 1, 5): missing.format(109),
+    }
+    send(db, till, [105, 106, 109])
+    assert problems(db, JUNE_1, JUNE_1 + 4 * DAY) == {}
+
+
+def test_the_first_documents_of_a_till_can_be_missing_too(stores: Company, db: Database) -> None:
+    till = open_till(db, last_no_before=100)
+    till.sell(Line("1001"))
+    till.at(JUNE_1 + 2 * DAY)
+    till.close()
+    send(db, till, [102])
+    # Number 101 may be of any day since the till was opened.
+    assert problems(db, JUNE_1, JUNE_1 + 2 * DAY) == {
+        ("S001", 1, day): "documents are missing from number 101 on" for day in (1, 2, 3)
+    }
+
+
+def test_a_shift_over_midnight_holds_up_both_days_until_its_z_report(stores: Company, db: Database) -> None:
+    till = open_till(db)
+    till.at(JUNE_1, hour=23)
+    till.sell(Line("1001"))
+    till.at(JUNE_1 + DAY, hour=0)
+    till.sell(Line("1001"))
+    send(db, till)
+    assert set(problems(db, JUNE_1, JUNE_1 + DAY).values()) == {"the shift has no Z report yet"}
+    till.close()
+    send(db, till)
+    assert problems(db, JUNE_1, JUNE_1 + DAY) == {}
+
+
+def test_the_first_day_of_a_wrong_shift_over_midnight(stores: Company, db: Database) -> None:
+    till = open_till(db)
+    till.at(JUNE_1, hour=23)
+    till.sell(Line("1001"))
+    till.at(JUNE_1 + DAY, hour=1)
+    till.shift[False].count += 1
+    till.close()
+    send(db, till)
+    assert problems(db, JUNE_1, JUNE_1) == {("S001", 1, 1): "Z report 2 does not agree with its receipts"}
+
+
+def test_a_z_report_that_does_not_agree_with_its_receipts_is_noticed(stores: Company, db: Database) -> None:
+    till = open_till(db)
+    till.sell(Line("1001"))
+    till.shift[False].amount += 1
+    till.shift[False].paid += 1
+    till.close()
+    till.at(JUNE_1 + DAY)
+    till.take_back(Line("1001"), sold_on=JUNE_1)
+    till.shift[True].count += 1
+    till.close()
+    till.at(JUNE_1 + 2 * DAY)
+    till.take_back(Line("1001"), sold_on=JUNE_1)
+    till.shift[True].amount += 1
+    till.shift[True].paid += 1
+    till.close()
+    send(db, till)
+    assert problems(db, JUNE_1, JUNE_1 + 2 * DAY) == {
+        ("S001", 1, day): f"Z report {2 * day} does not agree with its receipts" for day in (1, 2, 3)
+    }
+
+
+def test_nothing_is_expected_from_a_till_before_it_opened_or_after_it_closed(stores: Company, db: Database) -> None:
+    open_till(db, desk=1, opened_on=JUNE_1 + DAY)
+    open_till(db, desk=2, closed_on=JUNE_1 + DAY)
+    assert problems(db, JUNE_1, JUNE_1 + 2 * DAY) == {
+        ("S001", 1, 2): "nothing has come yet",
+        ("S001", 1, 3): "nothing has come yet",
+        ("S001", 2, 1): "nothing has come yet",
+        ("S001", 2, 2): "nothing has come yet",
+    }
+
+
+def test_a_receipt_that_was_taken_back_counts_nowhere(stores: Company, db: Database) -> None:
+    till = open_till(db)
+    till.sell(Line("1001"))
+    till.sell(Line("1002"), cash=True)
+    till.cancel()
+    till.close()
+    send(db, till)
+    assert problems(db, JUNE_1, JUNE_1) == {}
+    assert [row["ItemNo"] for row in db.rows("SELECT ItemNo FROM till.SoldLine")] == ["1001"]
