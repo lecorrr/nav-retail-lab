@@ -39,6 +39,8 @@ jobs:
           make verify
           make proposal
       - name: The month, and the stock against the general ledger
+        env:
+          NOTE: "Компанія вигадана, її цифри змодельовано. Код: https://github.com/lecorrr/nav-retail-lab"
         run: |
           make margin abc matrix aged oldest reconcile causes > /dev/null
           make month
@@ -101,6 +103,52 @@ jobs:
       - name: Server log
         if: failure()
         run: docker compose logs --tail 200 sql
+
+  pages:
+    # The page about November for everybody, at https://lecorrr.github.io/nav-retail-lab. As long as GitHub Pages is
+    # off in the settings of the repository, this only says how to switch it on.
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pages: read
+    outputs:
+      source: ${{ steps.ask.outputs.source }}
+    steps:
+      - id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2> /dev/null) || source=off
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+          [ "$source" = workflow ] || echo "gh api -X POST repos/$GITHUB_REPOSITORY/pages -f build_type=workflow"
+
+  publish:
+    needs: pages
+    if: needs.pages.outputs.source == 'workflow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: month
+          path: months
+      - run: |
+          mkdir site
+          cp months/2026-11.html site/index.html
+          cp months/2026-11.xlsx site/
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   app:
     # The version of Ubuntu that has Lazarus 4.4 in its packages.
