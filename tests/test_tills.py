@@ -1,14 +1,15 @@
-"""What the tills send, and when a day is complete."""
+"""What the tills send, when a day is complete, and the receipts against the ledger."""
 
 from __future__ import annotations
 
 import datetime as dt
+from collections import defaultdict
 from decimal import Decimal
 from typing import Any
 
 import pymssql
 import pytest
-from conftest import Company, Database, at_once
+from conftest import Company, Database, Row, at_once
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from made_up_till import Line, Till, binary, open_till, package, send, send_package
@@ -170,8 +171,9 @@ def test_the_program_in_a_store_sends_documents_and_can_do_nothing_else(stores: 
     db.run("EXECUTE AS USER = 'test_store'")
     try:
         assert send(db, till) == (1, 0)
-        with pytest.raises(pymssql.Error, match="permission was denied"):
-            db.rows("SELECT 1 FROM till.Document")
+        for forbidden in ("SELECT 1 FROM till.Document", "EXEC rpt.TillsAgainstLedger '20260601', '20260601'"):
+            with pytest.raises(pymssql.Error, match="permission was denied"):
+                db.rows(forbidden)
     finally:
         db.run("REVERT")
 
@@ -290,3 +292,130 @@ def test_a_receipt_that_was_taken_back_counts_nowhere(stores: Company, db: Datab
     send(db, till)
     assert problems(db, JUNE_1, JUNE_1) == {}
     assert [row["ItemNo"] for row in db.rows("SELECT ItemNo FROM till.SoldLine")] == ["1001"]
+
+
+def compare(db: Database, first: dt.date, last: dt.date) -> dict[str, Row]:
+    """The report by store. Its causes make the difference, and the list of the causes has the same amounts."""
+    report = {row["LocationCode"]: row for row in db.rows("EXEC rpt.TillsAgainstLedger %s, %s", first, last)}
+    listed: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
+    for row in db.rows("EXEC rpt.TillDifferences %s, %s", first, last):
+        assert row["Amount"] != 0
+        listed[row["LocationCode"], row["Cause"]] += row["Amount"]
+    for store, row in report.items():
+        causes = {"no receipt": row["NoReceipt"], "not posted": row["NotPosted"], "other price": row["OtherPrice"]}
+        assert row["Difference"] == row["Ledger"] - row["WithoutVat"] == sum(causes.values())
+        for cause, amount in causes.items():
+            assert amount == listed.pop((store, cause), 0)
+    assert not listed
+    return report
+
+
+def test_the_same_goods_for_the_same_money_are_no_difference(stores: Company, db: Database) -> None:
+    till = open_till(db)
+    # Three receipts with a third of a hryvnia in the VAT, and one posting for all of them.
+    for _ in range(3):
+        till.sell(Line("1001", 1, 100), cash=True)
+    till.sell(Line("1002", 2, 214, 7))
+    till.take_back(Line("1002", 1, 107, 7))
+    till.close()
+    send(db, till)
+    stores.post("S001", -3, JUNE_1, sales=250)
+    stores.post("S001", -1, JUNE_1, item="1002", sales=100)
+    report = compare(db, JUNE_1, JUNE_1)["S001"]
+    assert (report["Receipts"], report["Takings"], report["WithoutVat"], report["Difference"], report["Waiting"]) == (
+        5,
+        407,
+        350,
+        0,
+        0,
+    )
+
+
+def test_each_cause_of_a_difference_is_named(stores: Company, db: Database) -> None:
+    till, neighbour = open_till(db), open_till(db, "S002")
+    open_till(db, "S002", desk=2)  # never sends anything
+    till.sell(Line("1001", 1, 120), Line("1002", 2, 240), Line("1003", 1, 60), cash=True)
+    till.close()
+    neighbour.sell(Line("1001", 1, 120))
+    neighbour.sell(Line("1001", 2, 240), Line("1003", 1, 120))
+    neighbour.close()
+    send(db, till)
+    send(db, neighbour, [2, 3])
+    stores.post("S001", -1, JUNE_1, sales=90)  # at another price
+    stores.post("S001", -5, JUNE_1, item="1002", sales=500)  # three more than on the receipts
+    stores.post("S002", -3, JUNE_1, sales=300)
+    report = compare(db, JUNE_1, JUNE_1)
+    first, second = report["S001"], report["S002"]
+    assert (first["OtherPrice"], first["NoReceipt"], first["NotPosted"], first["Waiting"]) == (-10, 300, -50, 0)
+    assert (second["OtherPrice"], second["NoReceipt"], second["NotPosted"], second["Waiting"]) == (0, 100, -100, 1)
+    notes = {
+        (row["LocationCode"], row["Cause"]): (row["Items"], row["Quantity"], row["Note"])
+        for row in db.rows("EXEC rpt.TillDifferences %s, %s", JUNE_1, JUNE_1)
+    }
+    assert notes == {
+        ("S001", "other price"): (1, 0, "1001 Item 1001"),
+        ("S001", "no receipt"): (1, 3, "1002 Item 1002"),
+        ("S001", "not posted"): (1, -1, "1003 Item 1003"),
+        ("S002", "no receipt"): (
+            1,
+            1,
+            "till 1: documents are missing from number 1 on, till 2: nothing has come yet",
+        ),
+        ("S002", "not posted"): (1, -1, "1003 Item 1003"),
+    }
+    assert compare(db, JUNE_1 + DAY, JUNE_1 + DAY) == {}
+
+
+def test_a_report_on_one_store_leaves_the_others_out(stores: Company, db: Database) -> None:
+    for store in ("S001", "S002"):
+        till = open_till(db, store)
+        till.sell(Line("1001"))
+        till.close()
+        send(db, till)
+    for report in ("TillsAgainstLedger", "TillDifferences"):
+        rows = db.rows(f"EXEC rpt.{report} %s, %s, 'S002'", JUNE_1, JUNE_1)
+        assert [row["LocationCode"] for row in rows] == ["S002"]
+        with pytest.raises(pymssql.Error, match="first day is not after its last"):
+            db.rows(f"EXEC rpt.{report} %s, %s", JUNE_1 + DAY, JUNE_1)
+
+
+SALES = st.lists(
+    st.tuples(
+        st.sampled_from(["S001", "S002"]),
+        st.integers(0, 2),  # the day
+        st.sampled_from(["1001", "1002", "1003"]),
+        st.integers(1, 9),
+        st.integers(1, 99_999),  # kopecks for one piece
+        st.sampled_from([20, 7, 0]),
+        st.sampled_from(["both", "both", "both", "till", "ledger"]),
+    ),
+    max_size=12,
+)
+
+
+@given(SALES)
+@settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+def test_whatever_happens_the_causes_make_the_difference(
+    stores: Company, db: Database, sales: list[tuple[str, int, str, int, int, int, str]]
+) -> None:
+    for table in (*reversed(TABLES), "till.Register"):
+        db.run(f"DELETE FROM {table}")
+    stores.forget_movements()
+    tills = {store: open_till(db, store) for store in ("S001", "S002")}
+    posted: dict[tuple[str, int, str], list[Decimal]] = {}
+    for store, day, item, quantity, price, vat, side in sorted(sales, key=lambda sale: sale[1]):
+        amount = Decimal(quantity * price) / 100
+        if side != "ledger":
+            tills[store].at(JUNE_1 + day * DAY)
+            tills[store].sell(Line(item, quantity, amount, vat))
+        if side != "till":
+            net = (amount * 100 / (100 + vat)).quantize(Decimal("0.01"))
+            posted.setdefault((store, day, item), []).append(net)
+            stores.post(store, -quantity, JUNE_1 + day * DAY, item=item, sales=net)
+    for till in tills.values():
+        if till.issued:
+            send(db, till)
+    report = compare(db, JUNE_1, JUNE_1 + 2 * DAY)
+    for store in tills:
+        ledger = sum((sum(nets) for (place, _, _), nets in posted.items() if place == store), Decimal())
+        assert (report[store]["Ledger"] if store in report else 0) == ledger

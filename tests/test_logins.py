@@ -14,6 +14,7 @@ ALLOWED = {
         "EXEC rpt.BestSellers @FromDate = '20260601', @ToDate = '20260601'",
         "EXEC rpt.OpenWebOrders",
         "EXEC rpt.StockAgainstLedger @OnDate = '20260601'",
+        "EXEC rpt.TillsAgainstLedger @FromDate = '20260601', @ToDate = '20260601'",
     },
     "nav_planner": {"EXEC repl.CreateProposal @AsOfDate = '20260601'"},
     "nav_operator": {"EXEC ops.CheckLedgers", "EXEC ops.SlowStatements"},
