@@ -15,18 +15,21 @@ IF SUSER_ID(N'nav_supervisor') IS NULL
     CREATE LOGIN nav_supervisor WITH PASSWORD = N'$(NAV_SUPERVISOR_PASSWORD)';
 IF SUSER_ID(N'nav_webshop') IS NULL
     CREATE LOGIN nav_webshop WITH PASSWORD = N'$(NAV_WEBSHOP_PASSWORD)';
+IF SUSER_ID(N'nav_accountant') IS NULL
+    CREATE LOGIN nav_accountant WITH PASSWORD = N'$(NAV_ACCOUNTANT_PASSWORD)';
 ALTER LOGIN nav_reports WITH PASSWORD = N'$(NAV_REPORTS_PASSWORD)';
 ALTER LOGIN nav_planner WITH PASSWORD = N'$(NAV_PLANNER_PASSWORD)';
 ALTER LOGIN nav_operator WITH PASSWORD = N'$(NAV_OPERATOR_PASSWORD)';
 ALTER LOGIN nav_counter WITH PASSWORD = N'$(NAV_COUNTER_PASSWORD)';
 ALTER LOGIN nav_supervisor WITH PASSWORD = N'$(NAV_SUPERVISOR_PASSWORD)';
 ALTER LOGIN nav_webshop WITH PASSWORD = N'$(NAV_WEBSHOP_PASSWORD)';
+ALTER LOGIN nav_accountant WITH PASSWORD = N'$(NAV_ACCOUNTANT_PASSWORD)';
 -- Reading the recorded deadlocks takes this right.
 GRANT VIEW SERVER STATE TO nav_operator;
 GO
 
--- The company: reports, proposals, the ledger check, the two sides of a stock count, and the web shop. None of the six
--- can read a table.
+-- The company: reports, proposals, the ledger check, the two sides of a stock count, the web shop, and the accounts.
+-- None of the seven can read a table.
 USE [$(CompanyDatabase)];
 GO
 IF USER_ID(N'nav_reports') IS NULL
@@ -41,18 +44,22 @@ IF USER_ID(N'nav_supervisor') IS NULL
     CREATE USER nav_supervisor FOR LOGIN nav_supervisor;
 IF USER_ID(N'nav_webshop') IS NULL
     CREATE USER nav_webshop FOR LOGIN nav_webshop;
+IF USER_ID(N'nav_accountant') IS NULL
+    CREATE USER nav_accountant FOR LOGIN nav_accountant;
 ALTER USER nav_reports WITH LOGIN = nav_reports;
 ALTER USER nav_planner WITH LOGIN = nav_planner;
 ALTER USER nav_operator WITH LOGIN = nav_operator;
 ALTER USER nav_counter WITH LOGIN = nav_counter;
 ALTER USER nav_supervisor WITH LOGIN = nav_supervisor;
 ALTER USER nav_webshop WITH LOGIN = nav_webshop;
+ALTER USER nav_accountant WITH LOGIN = nav_accountant;
 ALTER ROLE ReportReader ADD MEMBER nav_reports;
 ALTER ROLE ReplenishmentPlanner ADD MEMBER nav_planner;
 ALTER ROLE Operator ADD MEMBER nav_operator;
 ALTER ROLE StockCounter ADD MEMBER nav_counter;
 ALTER ROLE StockCountSupervisor ADD MEMBER nav_supervisor;
 ALTER ROLE WebShop ADD MEMBER nav_webshop;
+ALTER ROLE Accountant ADD MEMBER nav_accountant;
 GO
 
 USE [$(AdminDatabase)];
