@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -53,3 +54,28 @@ def parse(text: str, sender: str) -> tuple[Head, list[Any]]:
     if head.sender != sender or head.receiver == sender:
         raise NotAMessage(f"This message goes from {head.sender} to {head.receiver}.")
     return head, list(root)
+
+
+def write(head: Head, body: list[Any]) -> str:
+    root = etree.Element(
+        "Message",
+        From=head.sender,
+        To=head.receiver,
+        No=str(head.no),
+        TakenNo=str(head.taken_no),
+        ConfirmedNo=str(head.confirmed_no),
+    )
+    root.extend(body)
+    return str(etree.tostring(root, encoding="unicode"))
+
+
+def documents(body: list[Any]) -> Iterator[tuple[str, str, str, str]]:
+    """Kind, key, day and content of every document. The day is empty for a store or a vendor."""
+    for element in body:
+        key = " ".join(element.get(name) for name in KEYS[element.tag])
+        yield element.tag, key, element.get("Date", ""), etree.tostring(element, encoding="unicode")
+
+
+def canonical(content: str) -> str:
+    """The same text for elements that say the same."""
+    return str(etree.canonicalize(content))
