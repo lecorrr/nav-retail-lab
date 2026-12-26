@@ -8,9 +8,10 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, ClassVar
 
+import exchange
 import pymssql
 import pytest
-from conftest import Company, Database, Row, at_once
+from conftest import COMPANY_DB, Company, Database, Row, at_once
 from hypothesis import HealthCheck, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, precondition, rule, run_state_machine_as_test
@@ -297,6 +298,52 @@ def test_what_is_not_a_message_of_bas_is_not_taken(books: TalkingBooks, text: st
 def test_the_exchange_has_to_know_when_the_books_begin(db: Database) -> None:
     with pytest.raises(pymssql.Error, match="on which day the books in BAS begin"):
         db.rows("EXEC bas.MakeMessage")
+
+
+@pytest.fixture
+def in_the_test_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NAVLAB_DATABASE", COMPANY_DB)
+
+
+@pytest.mark.usefixtures("in_the_test_database")
+def test_the_program_talks_until_everything_is_said(
+    books: TalkingBooks, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    books.next_day(120)
+    books.next_day(60)
+    call = ["--stand-in", f"--folder={tmp_path}"]
+    assert exchange.main([*call, "--closed-until=2026-06-01"]) == 0
+    printed = capsys.readouterr().out
+    assert "took message 1: 5 documents, 1 refused" in printed
+    assert "RetailSales S001 2026-06-01: Період закрито до 2026-06-01" in printed
+    assert exchange.main([*call, "--again"]) == 0
+    assert "RetailSales    BAS has it         2" in capsys.readouterr().out
+    # The same files are still there. Reading them again does no harm.
+    assert exchange.main(call) == 0
+    assert "sent 0 documents" in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("in_the_test_database")
+def test_the_program_finds_out_that_somebody_has_changed_bas(
+    books: TalkingBooks, open_bas: OpenBas, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    books.next_day(120)
+    call = ["--stand-in", f"--folder={tmp_path}"]
+    assert exchange.main(call) == 0
+    with open_bas().database as database:
+        database.execute("DELETE FROM document WHERE kind = 'Vendor'")
+        database.execute("INSERT INTO document VALUES ('Vendor', 'V2', '', '<Vendor/>')")
+    assert exchange.main(call) == 1
+    assert "2 documents differ between Navision and BAS." in capsys.readouterr().err
+    assert exchange.main([*call, "--everything"]) == 0
+
+
+@pytest.mark.usefixtures("in_the_test_database")
+def test_without_the_stand_in_the_message_waits_in_the_folder(books: TalkingBooks, tmp_path: Path) -> None:
+    books.next_day(120)
+    assert exchange.main([f"--folder={tmp_path}"]) == 0
+    head, body = parse((tmp_path / exchange.TO_BAS).read_text(encoding="utf-8"), sender="NAV")
+    assert (head.no, len(body)) == (1, 5)
 
 
 class TwoSides(RuleBasedStateMachine):

@@ -10,5 +10,6 @@ __pycache__/
 stocktaking/build/
 reports/months/
 accounting/invoices/
+accounting/exchange/
 business-central/.cache/
 *.lps

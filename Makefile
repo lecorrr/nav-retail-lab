@@ -3,7 +3,7 @@
 	jobs backup maintain drill restore deadlocks sql lint test check reset app app-test count \
 	release transfer bc-build bc-up bc-test bc-down prices tags price price-problems off-list \
 	orders at-risk rush collect margin abc matrix aged oldest reconcile causes post-cost month \
-	receipts late-receipts tills till-causes invoices
+	receipts late-receipts tills till-causes invoices exchange
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -70,6 +70,7 @@ PERIOD = @FromDate = '$(FROM)', @ToDate = '$(TO)', $(AT_STORE)
 BUYER = @CustomerNo = N'$(CUSTOMER)', @DiscountGroupCode = $(if $(CARD),N'$(CARD)',NULL)
 IN_MONTH = DECLARE @First date = '$(MONTH)-01', @Last date = EOMONTH('$(MONTH)-01'); EXEC
 GROUPED = $(if $(BY),$(comma) @By = '$(BY)')
+EXCHANGE = $(strip $(if $(CLOSED),--closed-until=$(CLOSED)) $(if $(AGAIN),--again) $(if $(EVERYTHING),--everything))
 CLASSES = @ToDate = '$(DATE)', @Weeks = $(WEEKS), $(AT_STORE), \
 	@ItemCategoryCode = $(if $(CATEGORY),N'$(CATEGORY)',NULL)$(GROUPED)
 
@@ -110,6 +111,7 @@ help:
 	@echo "  till-causes     why they differ, day by day: make till-causes STORE=S002"
 	@echo "  late-receipts   the tills send everything again, and what was missing with it"
 	@echo "  invoices        the month's tax invoices, as files for M.E.Doc"
+	@echo "  exchange        tell BAS what is new: make exchange, or make exchange CLOSED=2026-11-05"
 	@echo "Prices"
 	@echo "  prices          what a customer pays for everything: make prices CUSTOMER=S001 DATE=2026-12-21 CARD=CLUB"
 	@echo "  tags            the price tags to change before a store opens: make tags STORE=S001 DATE=2026-12-21"
@@ -272,6 +274,11 @@ till-causes:
 # XML files for M.E.Doc, in accounting/invoices.
 invoices: settings
 	uv run python accounting/invoices.py $(MONTH)
+
+# With a stand-in for BAS. CLOSED is the last day that its accountants have closed. AGAIN=1 sends once more what BAS has
+# refused, and EVERYTHING=1 all there is.
+exchange: settings
+	uv run python accounting/exchange.py --stand-in $(EXCHANGE)
 
 # The offers are up to date first, as they are every five minutes anyway.
 rush: settings
