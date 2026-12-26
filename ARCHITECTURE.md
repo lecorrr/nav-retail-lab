@@ -1,7 +1,7 @@
 # Architecture
 
 Two SQL Server databases: `nav_lab` holds the company, and `nav_admin` looks after it. Around them are an app that
-counts stores and an extension for Business Central.
+counts stores, an extension for Business Central, and programs that write tax invoices and talk to BAS.
 
 ## What must never happen
 
@@ -13,6 +13,9 @@ counts stores and an extension for Business Central.
 | A store is sent the same goods twice | A released proposal counts as on its way. Its orders are created once, in one transaction, under a lock |
 | A scan is lost, or counted twice | It is on the disk before the app shows it, and the app sends it until it gets an answer. The database keeps one scan for each id |
 | The stock and the general ledger differ, and nobody can say why | `rpt.LedgerDifferences` divides the difference among five causes, and nothing is left over |
+| A receipt does not come, and nobody notices | A till numbers its documents without a gap, and its Z report has to agree with them. A day that is not complete gets no tax invoice |
+| A day is taxed twice | There is one invoice for a day. Its number follows from the day, and the tax service does not register a number twice for a day |
+| BAS lacks a document, or has it twice | What BAS has not confirmed is in every message, and a document takes the place of the one before it |
 | One figure of a report contradicts another | The month is read in one snapshot, however long it takes |
 | A stock count hides that goods moved in the meantime | Every scan says up to which ledger entry the app knew. A count with later entries does not close |
 | Damage to a ledger stays unnoticed | `ops.CheckLedgers` looks for it every night, and ends with an error when it finds any |
@@ -40,6 +43,14 @@ flowchart LR
     web <--> shop["the web shop"]
     nav --> cnt["cnt<br>stock counts"]
     rpt --> month["reports/<br>the month as a workbook and a page"]
+    tills["the tills"] --> till["till<br>receipts"]
+    till --> rpt
+    till --> vat["vat<br>tax invoices"]
+    nav --> vat
+    vat --> bas["bas<br>what BAS has to know"]
+    nav --> bas
+    vat --> medoc["accounting/<br>files for M.E.Doc"]
+    bas <--> books["accounting/<br>messages to BAS and back"]
     nav --> ops["ops<br>ledger checks"]
     nav --> old["old<br>the reports as they were"]
     cnt <--> app["stocktaking/<br>the app in the stores"]
@@ -57,13 +68,16 @@ flowchart LR
 | `nav` | A synonym per Navision table, views over the SIFT totals | `dbo` | nothing |
 | `price` | The rule that says what something costs | `nav` | nothing |
 | `stock` | What is promised of the goods in stock, and to whom | `nav`, `repl`, `web`, `util` | nothing |
-| `rpt` | Reports, one procedure each | `nav`, `price`, `web`, `util` | nothing |
+| `rpt` | Reports, one procedure each | `nav`, `price`, `web`, `till`, `util` | nothing |
 | `repl` | Replenishment proposals, from the calculation to the numbers of their orders | `nav`, `stock`, `util` | `repl` |
 | `web` | Orders from the web shop, and the prices and the stock that it shows | `nav`, `price`, `stock`, `util` | `web` |
+| `till` | Receipts and Z reports as the tills have sent them, and what is missing | `util` | `till` |
+| `vat` | The daily tax invoices | `nav`, `till`, `util` | `vat` |
+| `bas` | What BAS has to know, and how far each piece has got | `nav`, `till`, `vat` | `bas` |
 | `cnt` | Stock counts: scans as they came in, recounts, and the result | `nav` | `cnt` |
 | `ops` | Checks on the ledgers, where the time goes, and the marks that a restore drill leaves | `nav` | nothing |
 | `old` | The reports as they used to be written, and the comparison with `rpt` | `nav`, `rpt`, `sim` | nothing |
-| `sim` | Stands in for Navision's posting code, up to the general ledger, fills the company with trade and prices, and brings the orders back from Business Central | `nav`, `repl`, `web`, `util` | `nav`, `sim`, and which places serve web orders |
+| `sim` | Stands in for Navision's posting code, up to the general ledger, and for the tills. Fills the company with trade and prices, and brings the orders back from Business Central | `nav`, `repl`, `web`, `till`, `util` | `nav`, `sim`, and what has to be set up in `web`, `till`, `vat` and `bas` |
 | `util` | A table of numbers, and the time in Kyiv | | |
 
 | Login | May | Used by |
@@ -73,10 +87,12 @@ flowchart LR
 | `nav_planner` | calculate, read, release and cancel proposals, and record their orders | `make proposal`, `make release`, `send_proposals.py` |
 | `nav_counter` | record scans, and nothing that tells what the books say | `make count` |
 | `nav_supervisor` | everything in a stock count | `make count ROLE=supervisor` |
+| `nav_accountant` | make the tax invoices and read them, exchange messages with BAS | `make invoices`, `make exchange`, `make exchange-drill` |
 | `nav_operator` | check the ledgers, see what is slow, start the jobs and see how they ended, read the deadlock report | `make verify`, `make slow`, `make jobs` and so on |
-| `sa` | everything | setting up, loading, restoring, comparing, `make transfer`, `make post-cost` |
+| `sa` | everything | setting up, loading, restoring, comparing, `make transfer`, `make post-cost`, `make receipts` |
 
-None of the first six can read a table or make a backup of their own.
+None of the first seven can read a table or make a backup of their own. The program that sends the documents of the
+tills would have the role `Till`, which can do that and nothing else. Here `make receipts` does it.
 
 `tests/test_conventions.py` fails when a file outside the company layer names the company, or when
 anything but `sim` writes to a Navision table.
@@ -89,6 +105,9 @@ anything but `sim` writes to a Navision table.
 | The app, or its computer | Every scan that was shown is in its file | Open the count again on that computer |
 | Business Central, or the program that takes proposals there | The proposal stays released. Whatever had been done is found again | `make transfer` again |
 | A line of a proposal: an item is blocked, a route is missing | No order is created, and the message names every such line | Correct them, then `make transfer` again |
+| The connection of a store, or a till | Its documents come later, or twice. The tax invoices of these days wait | `make tills` names the store, `make till-causes` the numbers |
+| A message to BAS or from it, or BAS itself | The next message has everything that BAS has not confirmed | `make exchange` again |
+| BAS refuses a document | It is listed with the reason, and not sent again by itself | Do something about the reason, then `make exchange AGAIN=1` |
 | The answer to a web order gets lost | It was placed or it was not | The shop sends it again. It is placed once, and the answer is the same |
 | Goods that were promised are gone: sold at the till, or never found | The order stays open | `make at-risk` names it, and whose turn it was |
 | The job that settles web orders | Goods that have gone out count as reserved as well, so less is offered than there is | `make jobs`, then [docs/administration.md](docs/administration.md) |
@@ -96,6 +115,7 @@ anything but `sim` writes to a Navision table.
 | A calculation, half way | Nothing has changed | Run it again |
 | A scheduled job | `make jobs` shows why and ends with an error. Nobody is told by mail | [docs/administration.md](docs/administration.md) |
 | Somebody deletes the wrong thing, or the data is gone | At most 15 minutes are lost | [docs/administration.md](docs/administration.md) |
+| The database is restored to an earlier moment | The next message to BAS says everything there is, and BAS drops the rest. The tax invoices that are made again have the numbers that they had | `make invoices` and `make exchange`, after the tills have sent their documents again |
 | The database is restored to a moment in the middle of a count | The scans after that moment are gone, and the apps take them for stored | Cancel the count and start a new one |
 
 ## Decisions
@@ -135,6 +155,23 @@ another price comes back as a row that says so. A place that does not exist or a
 **The web shop keeps a copy of prices and stock.** Its pages need no answer from this server, and every five minutes it
 asks for what is new. The price is that a page can be wrong for five minutes. The order is not, because it is checked
 again.
+
+**Tax invoices are made from the receipts, not from the ledger.** The tax service has the same receipts and compares.
+The ledger may lack a sale that Navision did not take, and it has one price a day for an item in a store. The price is
+that one till without a connection holds up the invoice of the whole chain.
+
+**The number of a tax invoice follows from its day.** A counter would forget its last steps when the database is
+restored, and the same day would be registered under two numbers. The tax service leaves the order of the numbers to the
+company, and refuses only the same number for the same day. The price is that other invoices of the company have to stay
+out of these numbers.
+
+**Two programs that agree by numbers, and nothing between them.** BAS belongs to somebody else and is restored by
+somebody else, so neither side can rely on what the other had yesterday. Each message says what its sender has taken,
+and repeats what the other has not confirmed. A folder is enough to carry it. The price is that a document can go out
+several times, and that a store's day has to look the same each time it is written.
+
+**BAS gets a store's day, not its receipts.** The accountants book the sales by rate and by category, and the receipts
+stay here. The price is that a question about one receipt cannot be answered in BAS.
 
 **A difference is traced, not guessed.** Navision tries one cause after another and names the first that fits. Here
 every posting is followed back to the goods behind it: when they moved, where, and the account that they belong to
@@ -232,3 +269,6 @@ that can be read in a sitting are.
 | 56001 to 56099 | `old` |
 | 57001 to 57099 | `cnt` |
 | 58001 to 58099 | `web` |
+| 59001 to 59099 | `till` |
+| 60001 to 60099 | `vat` |
+| 61001 to 61099 | `bas` |

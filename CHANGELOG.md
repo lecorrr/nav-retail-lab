@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.0 (2026-12-26)
+
+- The stores' tills send their receipts and Z reports in the tax service's format, and `till.TakeDocuments` stores each
+  document once, however often it comes. The numbers of a till have no gaps, so it is always known what is missing.
+  `make receipts` makes a month of them, and `make tills` and `make till-causes` compare them with the sales in the
+  ledger. `docs/accounting.md` explains this and the rest.
+- `make invoices` makes a tax invoice from the receipts of every day, as an XML file for M.E.Doc that is checked against
+  the tax service's schema. A day whose receipts are not all there waits, and the list says what for.
+- `make exchange` tells BAS what came from vendors and what every store sold on every day. Messages may get lost, come
+  twice or come late, and either database may be restored from a backup. A stand-in answers for BAS, and
+  `make exchange-drill` sends a month over a bad line.
+- CI publishes the page and the workbook about November [on GitHub Pages](https://lecorrr.github.io/nav-retail-lab/).
+  `NOTE` puts a sentence at the foot of the page.
+- `make bc-up` first looks whether its ports are free. When one is not, it says which line to add to `.env`.
+- One more login, `nav_accountant`. `make env` adds its password to an `.env` from an older version.
+- A company that is loaded already gets what a tax invoice needs with `make up`: tariff codes, countries of origin, and
+  the company's own numbers.
+
 ## 0.6.0 (2026-12-25)
 
 - `make month` turns the reports on a month into an Excel workbook and a web page, both in Ukrainian and from the same
