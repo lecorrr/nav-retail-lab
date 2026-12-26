@@ -1,4 +1,4 @@
-"""The accountant's connection to the database: it may make tax invoices, and no more."""
+"""The accountant's connection to the database: it may make tax invoices and exchange data with BAS, and no more."""
 
 from __future__ import annotations
 

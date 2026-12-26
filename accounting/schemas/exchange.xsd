@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The messages between Navision and BAS, with amounts in hryvnias. docs/accounting.md explains the numbers. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="Message">
+    <xs:complexType>
+      <xs:choice>
+        <!-- From Navision. What others refer to comes first. -->
+        <xs:sequence>
+          <xs:element name="Store" type="Place" minOccurs="0" maxOccurs="unbounded"/>
+          <xs:element name="Vendor" type="Place" minOccurs="0" maxOccurs="unbounded"/>
+          <xs:element name="GoodsReceived" type="GoodsReceived" minOccurs="0" maxOccurs="unbounded"/>
+          <xs:element name="RetailSales" type="RetailSales" minOccurs="0" maxOccurs="unbounded"/>
+        </xs:sequence>
+        <!-- From BAS: a document that it did not want, and the message that it was in. -->
+        <xs:element name="Refused" maxOccurs="unbounded">
+          <xs:complexType>
+            <xs:attribute name="Kind" type="xs:string" use="required"/>
+            <xs:attribute name="Key" type="xs:string" use="required"/>
+            <xs:attribute name="SentIn" type="xs:positiveInteger" use="required"/>
+            <xs:attribute name="Reason" type="xs:string" use="required"/>
+          </xs:complexType>
+        </xs:element>
+      </xs:choice>
+      <xs:attribute name="From" type="Side" use="required"/>
+      <xs:attribute name="To" type="Side" use="required"/>
+      <xs:attribute name="No" type="xs:positiveInteger" use="required"/>
+      <!-- The last message that the sender has taken from the other side. -->
+      <xs:attribute name="TakenNo" type="xs:nonNegativeInteger" use="required"/>
+      <!-- The last of the sender's own messages that the other side says it has. -->
+      <xs:attribute name="ConfirmedNo" type="xs:nonNegativeInteger" use="required"/>
+      <!-- True when what is not in the message does not exist. -->
+      <xs:attribute name="Everything" type="xs:boolean" default="false"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:simpleType name="Side">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="NAV"/>
+      <xs:enumeration value="BAS"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Money">
+    <xs:restriction base="xs:decimal">
+      <xs:fractionDigits value="2"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:complexType name="Place">
+    <xs:attribute name="Code" type="xs:string" use="required"/>
+    <xs:attribute name="Name" type="xs:string" use="required"/>
+  </xs:complexType>
+
+  <!-- One posted receipt of goods, at cost and without VAT. -->
+  <xs:complexType name="GoodsReceived">
+    <xs:sequence>
+      <xs:element name="Goods" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="Store" type="xs:string" use="required"/>
+          <xs:attribute name="Category" type="xs:string" use="required"/>
+          <xs:attribute name="Quantity" type="xs:decimal" use="required"/>
+          <xs:attribute name="Amount" type="Money" use="required"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="No" type="xs:string" use="required"/>
+    <xs:attribute name="Date" type="xs:date" use="required"/>
+    <xs:attribute name="Vendor" type="xs:string" use="required"/>
+    <xs:attribute name="VendorDocument" type="xs:string"/>
+  </xs:complexType>
+
+  <!-- What one store sold on one day. Cash and Card are what was paid, less what was paid back. They are the amounts of
+       Vat, less those of Returned, plus Rounding. -->
+  <xs:complexType name="RetailSales">
+    <xs:sequence>
+      <!-- The sales with VAT, less what came back on the same day, and the store's part of the VAT on the invoice. -->
+      <xs:element name="Vat" minOccurs="0" maxOccurs="4">
+        <xs:complexType>
+          <xs:attribute name="Rate" type="xs:nonNegativeInteger" use="required"/>
+          <xs:attribute name="Amount" type="Money" use="required"/>
+          <xs:attribute name="Vat" type="Money" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <!-- The same sales by category. The cost is that of all goods sold this day, less that of all that came back. -->
+      <xs:element name="Goods" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="Category" type="xs:string" use="required"/>
+          <xs:attribute name="Amount" type="Money" use="required"/>
+          <xs:attribute name="Cost" type="Money" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <!-- Goods of an earlier day that came back. The tax invoice of that day has to be adjusted. -->
+      <xs:element name="Returned" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="SoldOn" type="xs:date" use="required"/>
+          <xs:attribute name="Rate" type="xs:nonNegativeInteger" use="required"/>
+          <xs:attribute name="Amount" type="Money" use="required"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="Store" type="xs:string" use="required"/>
+    <xs:attribute name="Date" type="xs:date" use="required"/>
+    <xs:attribute name="Cash" type="Money" use="required"/>
+    <xs:attribute name="Card" type="Money" use="required"/>
+    <xs:attribute name="Rounding" type="Money" use="required"/>
+  </xs:complexType>
+</xs:schema>
