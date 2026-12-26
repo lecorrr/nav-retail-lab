@@ -3,7 +3,7 @@
 	jobs backup maintain drill restore deadlocks sql lint test check reset app app-test count \
 	release transfer bc-build bc-up bc-test bc-down prices tags price price-problems off-list \
 	orders at-risk rush collect margin abc matrix aged oldest reconcile causes post-cost month \
-	tills till-causes
+	tills till-causes invoices
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -107,6 +107,7 @@ help:
 	@echo "Accounts"
 	@echo "  tills           what the stores took in against the sales in the ledger"
 	@echo "  till-causes     why they differ, day by day: make till-causes STORE=S002"
+	@echo "  invoices        the month's tax invoices, as files for M.E.Doc"
 	@echo "Prices"
 	@echo "  prices          what a customer pays for everything: make prices CUSTOMER=S001 DATE=2026-12-21 CARD=CLUB"
 	@echo "  tags            the price tags to change before a store opens: make tags STORE=S001 DATE=2026-12-21"
@@ -258,6 +259,10 @@ tills:
 
 till-causes:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "$(IN_MONTH) rpt.TillDifferences @FromDate = @First, @ToDate = @Last, $(AT_STORE)"
+
+# XML files for M.E.Doc, in accounting/invoices.
+invoices: settings
+	uv run python accounting/invoices.py $(MONTH)
 
 # The offers are up to date first, as they are every five minutes anyway.
 rush: settings

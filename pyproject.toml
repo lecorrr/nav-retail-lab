@@ -38,12 +38,12 @@ select = [
 ignore = ["DTZ001", "PLR2004", "RUF001", "RUF002", "RUF003", "S101", "S608"]
 
 [tool.ruff.lint.per-file-ignores]
-"{business-central/tools,reports,webshop}/**" = ["T201"]
+"{accounting,business-central/tools,reports,webshop}/**" = ["T201"]
 
 [tool.mypy]
 strict = true
-files = ["tests", "business-central/tools", "reports", "webshop"]
-mypy_path = "tests:business-central/tools:reports:webshop"
+files = ["tests", "accounting", "business-central/tools", "reports", "webshop"]
+mypy_path = "tests:accounting:business-central/tools:reports:webshop"
 
 [[tool.mypy.overrides]]
 module = ["lxml.*", "pymssql", "xlsxwriter.*"]
@@ -52,5 +52,5 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
 testpaths = ["tests"]
-pythonpath = ["business-central/tools", "reports", "webshop"]
+pythonpath = ["accounting", "business-central/tools", "reports", "webshop"]
 filterwarnings = ["error"]
