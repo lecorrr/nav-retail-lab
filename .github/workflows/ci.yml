@@ -50,6 +50,14 @@ jobs:
           name: month
           path: reports/months
           if-no-files-found: error
+      - name: A month of receipts, its tax invoices, and BAS
+        run: |
+          make receipts tills till-causes invoices
+          make exchange CLOSED=2026-11-05
+          make exchange AGAIN=1
+          make late-receipts tills till-causes invoices exchange
+          make exchange-drill
+          make exchange
       - name: Prices, and 200 customers after the last pieces
         run: |
           make prices tags price price-problems off-list > /dev/null
@@ -89,6 +97,7 @@ jobs:
             -Q "DROP DATABASE nav_lab; ALTER DATABASE nav_lab_copy MODIFY NAME = nav_lab"
           make up
           make stock | diff before.txt -
+          make exchange
       - name: Server log
         if: failure()
         run: docker compose logs --tail 200 sql
