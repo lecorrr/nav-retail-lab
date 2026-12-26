@@ -19,7 +19,8 @@ HERE = Path(__file__).parent
 MOST_CHANGED, MOST_OF_A_CLASS, OLDEST = 100, 50, 100
 
 
-def render(figures: Figures) -> str:
+def render(figures: Figures, note: str = "") -> str:
+    """The note goes to the foot of the page, for readers who have nobody to ask."""
     environment = jinja2.Environment(
         loader=jinja2.FileSystemLoader(HERE),
         autoescape=True,
@@ -42,6 +43,7 @@ def render(figures: Figures) -> str:
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
     return environment.get_template("page.html").render(
         f=figures,
+        note=note,
         now=words.name(figures.now),
         before=words.name(figures.before),
         against=words.against(figures.before),

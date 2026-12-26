@@ -61,6 +61,16 @@ def test_what_is_at_the_top() -> None:
     assert shown.after("Склад мінус головна книга", 2) == ["102", "рахунків з різницею: 1"]
 
 
+def test_a_note_at_the_foot() -> None:
+    plain, noted = (
+        page.render(made_up_month(), note) for note in ("", "Made up, <b>all of it</b>: https://example.org")
+    )
+    links = [attributes for tag, attributes in Reader(noted).elements if tag == "a"]
+    assert [link["href"] for link in links] == ["https://example.org"]
+    assert "Made up, <b>all of it</b>:" in Reader(noted).words
+    assert "<a " not in plain
+
+
 def test_the_way_from_one_margin_to_the_other() -> None:
     shown = Reader(page.render(made_up_month()))
     # Each effect in percent of the largest. Then the changes of the three categories, of which one has not changed.

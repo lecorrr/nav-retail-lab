@@ -51,6 +51,7 @@ def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("month", type=month, help="such as 2026-11")
     parser.add_argument("--against", type=month, help="the month to compare it with; the one before if left out")
+    parser.add_argument("--note", default="", help="a sentence for the foot of the web page")
     parser.add_argument("--folder", type=Path, default=FOLDER)
     chosen = parser.parse_args(arguments)
     try:
@@ -61,7 +62,7 @@ def main(arguments: list[str] | None = None) -> int:
     chosen.folder.mkdir(parents=True, exist_ok=True)
     workbook, web_page = (chosen.folder / f"{chosen.month}.{ending}" for ending in ("xlsx", "html"))
     Workbook(workbook, figures).write()
-    web_page.write_text(render(figures), encoding="utf-8")
+    web_page.write_text(render(figures, chosen.note), encoding="utf-8")
     print(f"{workbook}\n{web_page}")
     return 0
 
