@@ -55,6 +55,7 @@ TABLES = (
     "till.Receipt",
     "till.Document",
     "till.Register",
+    "sim.TillPackage",
     "web.OfferedPrice",
     "web.OfferedStock",
     "web.WebOrderLine",

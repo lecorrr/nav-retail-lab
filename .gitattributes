@@ -3,3 +3,5 @@
 # The tax service's files, byte for byte
 accounting/schemas/J1201016.xsd -text
 accounting/schemas/common_types.xsd -text
+accounting/schemas/check01.xsd -text
+accounting/schemas/zrep01.xsd -text
