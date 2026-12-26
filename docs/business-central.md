@@ -25,8 +25,8 @@ seconds for the ten stores of `small`, and about a minute for the 4,662 lines an
 machines for the pipeline. The next `make proposal` counts these goods as on their way. `make bc-down` stops Business
 Central and forgets what it had in its database. The downloads stay in `business-central/.cache/`.
 
-If another program has one of the ports, a line in `.env` moves it, for example `BC_WEBCLIENT_PORT=8088`. The others are
-in the `Makefile`.
+If another program has one of the ports, `make bc-up` says so before it does anything, and prints the line that moves
+the port, for example `BC_WEBCLIENT_PORT=8081`. Put it into `.env`.
 
 ## The way of a proposal
 

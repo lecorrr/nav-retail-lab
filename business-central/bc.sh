@@ -79,6 +79,23 @@ build() {
   compile lab
 }
 
+is_free() { ! (exec 3<> "/dev/tcp/127.0.0.1/$1") 2> /dev/null; }
+
+# Other projects on the computer may have some of the ports. Docker would only find out at the very end.
+check_ports() {
+  [ -z "$(docker compose ls --quiet --filter name=navlab-bc)" ] || return 0
+  local name next lines='' ours=" $BC_DEV_PORT $BC_ODATA_PORT $BC_API_PORT $BC_CLIENT_PORT $BC_WEBCLIENT_PORT "
+  for name in BC_DEV_PORT BC_ODATA_PORT BC_API_PORT BC_CLIENT_PORT BC_WEBCLIENT_PORT; do
+    next=${!name}
+    is_free "$next" && continue
+    while ! is_free "$next" || [[ $ours == *" $next "* ]]; do next=$((next + 1)); done
+    say "Another program has port ${!name}."
+    ours+="$next "
+    lines+="  $name=$next"$'\n'
+  done
+  [ -z "$lines" ] || { say "Add to .env, and start again:"$'\n'"$lines"; exit 1; }
+}
+
 # For the compose file and the scripts of the runtime.
 settings() {
   export COMPOSE_PROJECT_NAME=navlab-bc
@@ -104,6 +121,7 @@ install_built() {
 }
 
 up() {
+  check_ports
   build
   settings
   docker compose up --detach --wait
