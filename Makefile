@@ -223,9 +223,9 @@ causes:
 post-cost:
 	$(SQLCMD) -d $(LAB_DB) -Q "EXEC sim.PostInventoryCost"
 
-# The workbook and the page, in reports/months.
+# The workbook and the page, in reports/months. NOTE is a sentence for the foot of the page.
 month: settings
-	uv run python reports/month.py $(MONTH) $(if $(AGAINST),--against=$(AGAINST))
+	uv run python reports/month.py $(MONTH) $(if $(AGAINST),--against=$(AGAINST)) $(if $(NOTE),--note="$(NOTE)")
 
 prices:
 	$(SQLCMD) -d $(LAB_DB) $(TABLE) -Q "EXEC rpt.PriceList @OnDate = '$(DATE)', $(BUYER)"

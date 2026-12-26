@@ -232,6 +232,7 @@ footer {
   font-size: 14px;
   color: var(--ink-2);
 }
+footer a { color: var(--ink); overflow-wrap: anywhere; }
 [hidden] { display: none !important; }
 
 @media screen and (max-width: 860px) {

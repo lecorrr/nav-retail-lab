@@ -301,7 +301,7 @@
 </main>
 
 <footer>
-  <p>Дані на {{ f.read_at.strftime('%d.%m.%Y, %H:%M') }}, усі з однієї миті. Гривні без ПДВ, запас за собівартістю.</p>
+  <p>Дані на {{ f.read_at.strftime('%d.%m.%Y, %H:%M') }}, усі з однієї миті. Гривні без ПДВ, запас за собівартістю.{% if note %}<br>{{ note|urlize }}{% endif %}</p>
   <button type="button" data-print>Надрукувати</button>
 </footer>
 <div class="tip" role="status" hidden></div>
