@@ -79,7 +79,7 @@ BEGIN
         [No_], [Description], [Search Description], [Base Unit of Measure], [Type], [Inventory Posting Group],
         [Unit Price], [Costing Method], [Unit Cost], [Last Direct Cost], [Vendor No_], [Vendor Item No_], [Blocked],
         [Last Date Modified], [Price Includes VAT], [Gen_ Prod_ Posting Group], [VAT Prod_ Posting Group],
-        [Order Multiple], [Item Category Code], [Item Disc_ Group]
+        [Order Multiple], [Item Category Code], [Item Disc_ Group], [Tariff No_], [Country_Region of Origin Code]
     )
     SELECT
         w.ItemNo,
@@ -101,7 +101,9 @@ BEGIN
         N'VAT20',
         w.PackSize,
         w.CategoryCode,
-        N''  -- sim.CreatePriceLists knows it
+        N'',  -- sim.CreatePriceLists knows it
+        N'',  -- and sim.AddTaxData the last two
+        N''
     FROM sim.WarehouseItem AS w
     INNER JOIN sim.Category AS c ON c.Code = w.CategoryCode;
 
