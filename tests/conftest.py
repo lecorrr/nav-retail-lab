@@ -46,6 +46,8 @@ PRICE_FIELDS = {
 
 # Child tables first, so foreign keys never stand in the way.
 TABLES = (
+    "bas.Document",
+    "bas.Exchange",
     "vat.InvoiceLine",
     "vat.Invoice",
     "vat.Exemption",

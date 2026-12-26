@@ -57,6 +57,10 @@ BEGIN
     INNER JOIN util.Number AS n ON n.N <= 1 + IIF(s.Weight >= 1, 1, 0) + IIF(s.Weight >= 1.5, 1, 0)
     WHERE NOT EXISTS (SELECT 1 FROM till.Register AS g WHERE g.LocationCode = l.[Code]);
 
+    INSERT INTO bas.Exchange (BeginsOn)
+    SELECT @FirstDay
+    WHERE NOT EXISTS (SELECT 1 FROM bas.Exchange);
+
     CREATE TABLE #Sold
     (
         LocationCode  nvarchar(10)   COLLATE DATABASE_DEFAULT NOT NULL,
