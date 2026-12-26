@@ -378,3 +378,19 @@ def test_a_company_from_before_the_general_ledger_gets_the_same_one(db: Database
     ]
     assert books() == before
     assert db.rows("EXEC ops.CheckLedgers") == []
+
+
+def test_a_company_from_before_the_tills_gets_its_tax_data(db: Database) -> None:
+    db.run("EXEC sim.LoadCompany @ScaleName = 'tiny'")
+    query = "SELECT [No_], [Tariff No_], [Country_Region of Origin Code] FROM nav.[Item] ORDER BY [No_]"
+    items = db.rows(query)
+    assert all(len(item["Tariff No_"]) == 10 and item["Country_Region of Origin Code"] for item in items)
+    db.run("UPDATE nav.[Item] SET [Tariff No_] = '', [Country_Region of Origin Code] = ''")
+    db.run("DELETE FROM nav.[Company Information]")
+    db.run("DELETE FROM vat.Signer")
+    for _ in range(2):
+        db.run("EXEC sim.AddTaxData")
+    assert db.rows(query) == items
+    assert (
+        db.value("SELECT COUNT(*) FROM nav.[Company Information]") == db.value("SELECT COUNT(*) FROM vat.Signer") == 1
+    )
