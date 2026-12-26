@@ -46,6 +46,10 @@ PRICE_FIELDS = {
 
 # Child tables first, so foreign keys never stand in the way.
 TABLES = (
+    "vat.InvoiceLine",
+    "vat.Invoice",
+    "vat.Exemption",
+    "vat.Signer",
     "till.ZReport",
     "till.ReceiptLine",
     "till.Receipt",
@@ -89,6 +93,7 @@ TABLES = (
     "nav.[Item Category]",
     "nav.[Vendor]",
     "nav.[Location]",
+    "nav.[Company Information]",
 )
 
 
@@ -212,6 +217,9 @@ class Company:
         price: int | Decimal = 0,
         cost: int = 0,
         discount_group: str = "",
+        vat_group: str = "VAT20",
+        tariff: str = "9503",
+        origin: str = "UA",
     ) -> None:
         self.insert(
             "Item",
@@ -225,8 +233,10 @@ class Company:
                 "Item Disc_ Group": discount_group,
                 "Price Includes VAT": 1,
                 "Base Unit of Measure": "PCS",
-                "VAT Prod_ Posting Group": "VAT20",
+                "VAT Prod_ Posting Group": vat_group,
                 "Inventory Posting Group": "RESALE",
+                "Tariff No_": tariff,
+                "Country_Region of Origin Code": origin,
             },
         )
 

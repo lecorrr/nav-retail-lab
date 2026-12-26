@@ -21,6 +21,7 @@ ALLOWED = {
     "nav_counter": {"EXEC cnt.ListOpenCounts"},
     "nav_supervisor": {"EXEC cnt.ListOpenCounts", "EXEC cnt.ListLocations"},
     "nav_webshop": {"EXEC web.ListLocations", "EXEC web.ListPrices", "EXEC web.ListStock"},
+    "nav_accountant": {"EXEC vat.MakeInvoices '20260601', '20260601'"},
 }
 FOR_NOBODY = {
     "SELECT TOP (1) 1 AS x FROM nav.[Item]",
