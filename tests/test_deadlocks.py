@@ -34,9 +34,10 @@ def test_postings_in_opposite_order_deadlock_on_the_totals(
     started = admin.value("SELECT SYSUTCDATETIME()")
     first, second = Company(db), Company(second_connection)
     second.entry_no = 100
-    for company in (first, second):
-        company.insert("Item", {"No_": f"warm-up {company.entry_no}"})  # reads the field lists before the race
-        company.post("S001", 1, dt.date(2026, 6, 1), item=f"warm-up {company.entry_no}")
+    for company, item in zip((first, second), ITEMS, strict=True):
+        # Reads the field lists before the race. And each item gets its running total: a new row would lock the gap in
+        # which the other one belongs, so that one posting would only wait for the other.
+        company.post("CENTRAL", 1, dt.date(2026, 6, 1), item=item)
 
     barrier, lost = threading.Barrier(2), list[str]()
     threads = [
