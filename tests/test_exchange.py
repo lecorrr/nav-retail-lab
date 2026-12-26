@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, ClassVar
 
+import drill
 import exchange
 import pymssql
 import pytest
@@ -344,6 +345,27 @@ def test_without_the_stand_in_the_message_waits_in_the_folder(books: TalkingBook
     assert exchange.main([f"--folder={tmp_path}"]) == 0
     head, body = parse((tmp_path / exchange.TO_BAS).read_text(encoding="utf-8"), sender="NAV")
     assert (head.no, len(body)) == (1, 5)
+
+
+@pytest.mark.usefixtures("in_the_test_database")
+@pytest.mark.parametrize("seed", range(5))
+def test_after_a_month_over_a_bad_line_both_sides_agree(
+    books: TalkingBooks, seed: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for number in range(12):
+        books.next_day(120 + number, 60)
+        books.receive_goods(cost=number + 1)
+    assert drill.main(["2026-06", f"--seed={seed}"]) == 0
+    printed = capsys.readouterr().out
+    assert "12 days, 24 messages in both directions" in printed
+    assert "RetailSales        24" in printed
+    assert "0 documents differ" in printed
+
+
+@pytest.mark.usefixtures("in_the_test_database")
+def test_there_is_no_drill_without_a_month(books: TalkingBooks, capsys: pytest.CaptureFixture[str]) -> None:
+    assert drill.main(["2026-06"]) == 1
+    assert "Make its tax invoices first" in capsys.readouterr().err
 
 
 class TwoSides(RuleBasedStateMachine):

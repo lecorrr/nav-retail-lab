@@ -3,7 +3,7 @@
 	jobs backup maintain drill restore deadlocks sql lint test check reset app app-test count \
 	release transfer bc-build bc-up bc-test bc-down prices tags price price-problems off-list \
 	orders at-risk rush collect margin abc matrix aged oldest reconcile causes post-cost month \
-	receipts late-receipts tills till-causes invoices exchange
+	receipts late-receipts tills till-causes invoices exchange exchange-drill
 
 -include .env
 SQL_PASSWORDS := MSSQL_SA_PASSWORD NAV_REPORTS_PASSWORD NAV_PLANNER_PASSWORD NAV_OPERATOR_PASSWORD \
@@ -112,6 +112,7 @@ help:
 	@echo "  late-receipts   the tills send everything again, and what was missing with it"
 	@echo "  invoices        the month's tax invoices, as files for M.E.Doc"
 	@echo "  exchange        tell BAS what is new: make exchange, or make exchange CLOSED=2026-11-05"
+	@echo "  exchange-drill  the same for a month, over a line that loses and repeats messages"
 	@echo "Prices"
 	@echo "  prices          what a customer pays for everything: make prices CUSTOMER=S001 DATE=2026-12-21 CARD=CLUB"
 	@echo "  tags            the price tags to change before a store opens: make tags STORE=S001 DATE=2026-12-21"
@@ -279,6 +280,9 @@ invoices: settings
 # refused, and EVERYTHING=1 all there is.
 exchange: settings
 	uv run python accounting/exchange.py --stand-in $(EXCHANGE)
+
+exchange-drill: settings
+	uv run python accounting/drill.py $(MONTH)
 
 # The offers are up to date first, as they are every five minutes anyway.
 rush: settings
